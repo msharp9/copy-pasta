@@ -27,19 +27,21 @@ This project uses `uv` for dependency management.
 
 ## Contributing
 
-### Setup Git Hooks{% if not use_beads %} (Optional){% endif %}
+### Setup Git Hooks (Optional)
 
 All linting and testing is done in CI, however, if you want to run them locally, you can use prek (preferred) or pre-commit as documented below.
-{%- if use_beads %} Issues are tracked with [beads](https://beads.gascity.com): `bd bootstrap` pulls them into a fresh clone, and `bd hooks install` adds beads' section to the same git hooks.{% endif %}
 
 ```bash
 uvx prek install
-{%- if use_beads %}
+```
+{% if use_beads %}
+Issues are tracked with [beads](https://beads.gascity.com). In a fresh clone, pull them in and add beads' section to the same git hooks:
+
+```bash
 bd bootstrap
 bd hooks install
-{%- endif %}
 ```
-
+{% endif %}
 ### Running Tests
 Run the test suite using `pytest`. This will also check that code coverage is at least 80%.
 ```bash
