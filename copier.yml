@@ -12,6 +12,11 @@ description:
   default: Default project description
   help: Short project description to be used in configs
 
+use_beads:
+  type: bool
+  default: false
+  help: Does this project track issues with beads (bd)?
+
 _skip_if_exists:
   - tests
   - "{{name}}"

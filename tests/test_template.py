@@ -34,3 +34,12 @@ def test_can_be_named_anything(copie):
 
     assert result.exit_code == 0
     assert result.exception is None
+
+
+def test_readme_beads_setup_only_when_used(copie):
+    with_beads = copie.copy(extra_answers={"use_beads": True}).project_dir / "README.md"
+    without = copie.copy().project_dir / "README.md"
+
+    assert "bd hooks install" in with_beads.read_text()
+    assert "bd bootstrap" in with_beads.read_text()
+    assert "bd " not in without.read_text()
