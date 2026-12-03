@@ -1,6 +1,12 @@
 # Copy Pasta
 
-Basic Python template using copier as the engine.
+Project template using copier as the engine. Pick a project type when you copy it:
+
+- `python`: uv, ruff, pytest with a 95% coverage floor.
+- `generic`: no language scaffold.
+
+Every project gets an `AGENTS.md` with shared agent conventions, SHA-pinned CI, zizmor, Dependabot and
+the same git hooks locally and in CI. Run `uvx copier update` to pull in later changes.
 
 
 ## Usage

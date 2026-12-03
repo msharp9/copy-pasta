@@ -2,7 +2,7 @@
 
 {{ description }}
 
-
+{% if project_type == 'python' %}
 ## Setup
 
 This project uses `uv` for dependency management.
@@ -24,17 +24,22 @@ This project uses `uv` for dependency management.
     uv sync
     ```
 
-
+{% endif %}
 ## Contributing
 
 ### Setup Git Hooks (Optional)
 
+{% if project_type == 'python' %}
 All linting and testing is done in CI, however, if you want to run them locally, you can use prek (preferred) or pre-commit as documented below.
+{% else %}
+All linting is done in CI, however, if you want to run it locally, you can use prek (preferred) or pre-commit as documented below.
+{% endif %}
 
 ```bash
 uvx prek install
 ```
 {% if use_beads %}
+
 ### Issues
 
 Issues are tracked with [beads](https://beads.gascity.com). In a fresh clone, pull them in and add beads' section to the same git hooks:
@@ -46,8 +51,10 @@ bd hooks install
 
 Re-run `bd hooks install` after any `uvx prek install`: prek rewrites the hook and drops beads' section.
 {% endif %}
+
+{% if project_type == 'python' %}
 ### Running Tests
-Run the test suite using `pytest`. This will also check that code coverage is at least 80%.
+Run the test suite using `pytest`. This will also check that code coverage is at least 95%.
 ```bash
 uv run pytest
 ```
@@ -62,3 +69,11 @@ Format code:
 ```bash
 uv run ruff format
 ```
+{% else %}
+### Linting
+
+Run every hook against the whole repo:
+```bash
+uvx prek run --all-files
+```
+{% endif %}

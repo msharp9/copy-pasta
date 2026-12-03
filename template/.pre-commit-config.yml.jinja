@@ -11,6 +11,12 @@ repos:
       - id: check-yaml
       - id: end-of-file-fixer
 
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8  # v1.33.1
+    hooks:
+      - id: zizmor
+{% if project_type == 'python' %}
+
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: 6fec9b7edb08fd9989088709d864a7826dc74e80  # v0.15.12
     hooks:
@@ -26,3 +32,4 @@ repos:
         types: [python]
         pass_filenames: false
         always_run: true
+{% endif %}
