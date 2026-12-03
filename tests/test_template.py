@@ -104,7 +104,14 @@ def test_agents_beads_section_only_when_used(copie):
     with_beads = read(copie.copy(extra_answers={"use_beads": True}), "AGENTS.md")
     without = read(copie.copy(), "AGENTS.md")
 
-    assert "bd ready" in with_beads
     assert "notes in beads" in with_beads
     assert "bd " not in without
     assert "issue tracker" in without
+
+
+def test_gitignore_data_dirs_only_at_root(copie):
+    gitignore = read(copie.copy(extra_answers={"project_type": "generic"}), ".gitignore").splitlines()
+
+    for directory in ["output", "data", "datasets", "plan", "models"]:
+        assert f"/{directory}/" in gitignore
+        assert f"{directory}/" not in gitignore

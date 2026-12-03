@@ -6,7 +6,8 @@
 
 - **Pin third-party code by commit SHA**, with the version in a trailing comment: GitHub Actions `uses:`
   and pre-commit `rev:`. A tag can be moved to point at different code; a SHA can't. zizmor enforces
-  this for workflows; Dependabot keeps the pins current.
+  this for workflows. Dependabot updates the workflow pins; update hook revs with
+  `uvx prek autoupdate --freeze`.
 - **Work in a git worktree on its own branch** and open a PR for every change. Other sessions may share
   this checkout.
 - **No comments in code.** Names and structure carry the meaning. A comment is only for something the
@@ -33,19 +34,6 @@ uv sync                  # install
 uv run pytest            # tests + coverage
 uv run ruff check        # lint
 uv run ruff format       # format
-```
-{% endif %}
-{% if use_beads %}
-
-## Beads
-
-Issues are tracked with `bd`. Run `bd prime` for the full command reference.
-
-```bash
-bd ready                 # available work
-bd show <id>             # details
-bd update <id> --claim   # claim
-bd close <id>            # finish
 ```
 {% endif %}
 
