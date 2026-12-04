@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 COMMON_FILES = [
@@ -67,9 +69,10 @@ def test_shared_conventions(copie, project_type):
     result = copie.copy(extra_answers={"project_type": project_type})
     agents = read(result, "AGENTS.md")
 
-    for convention in ["commit SHA", "worktree", "No comments in code", "write-adr", "95%", "review-pr"]:
+    for convention in ["commit SHA", ".worktrees/<branch>", "No comments in code", "write-adr", "95%", "review-pr"]:
         assert convention in agents
     assert ".DS_Store" in read(result, ".gitignore")
+    assert ".worktrees/" in read(result, ".gitignore").splitlines()
     assert "zizmor" in read(result, ".pre-commit-config.yml")
     assert "hash-pin" in read(result, ".github/zizmor.yml")
 
@@ -115,3 +118,13 @@ def test_gitignore_data_dirs_only_at_root(copie):
     for directory in ["output", "data", "datasets", "plan", "models"]:
         assert f"/{directory}/" in gitignore
         assert f"{directory}/" not in gitignore
+
+
+def test_renovate_copier_config_only_when_opted_in(copie):
+    opted_in = copie.copy(extra_answers={"auto_update": True})
+    default = copie.copy()
+
+    assert not (default.project_dir / "renovate.json").exists()
+    config = json.loads(read(opted_in, "renovate.json"))
+    assert config["enabledManagers"] == ["copier"]
+    assert "Renovate" not in read(opted_in, "README.md")

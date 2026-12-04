@@ -29,6 +29,17 @@ use_beads:
   default: false
   help: Does this project track issues with beads (bd)?
 
+auto_update:
+  type: bool
+  default: false
+  help: Let Renovate open a PR with copier update when this template has a new release?
+
+_message_after_copy: |
+  {% if auto_update %}
+  Template updates arrive as Renovate PRs once the Renovate GitHub App can see this repo:
+  https://github.com/apps/renovate
+  {% endif %}
+
 _skip_if_exists:
   - tests
   - "{{name}}"

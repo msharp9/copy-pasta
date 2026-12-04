@@ -9,7 +9,8 @@
   this for workflows. Dependabot updates the workflow pins; update hook revs with
   `uvx prek autoupdate --freeze`.
 - **Work in a git worktree on its own branch** and open a PR for every change. Other sessions may share
-  this checkout.
+  this checkout. Put worktrees in `.worktrees/<branch>` inside this repo (it's gitignored), never beside
+  it or anywhere else.
 - **No comments in code.** Names and structure carry the meaning. A comment is only for something the
   code can't say, such as a workaround for an upstream bug, and has to justify itself.
 - **Keep notes in {{ 'beads' if use_beads else 'the issue tracker' }}, not docs.** Docs are for users:
