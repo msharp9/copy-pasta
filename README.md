@@ -27,7 +27,7 @@ To create a new repo:
 
 Navigate to the directory you keep your projects in (e.g. `~/repos/`) then run the following command. 
 ```bash
-uvx copier copy gh:msharp9/copy-pasta $REPO_NAME
+uvx copier copy https://github.com/msharp9/copy-pasta.git $REPO_NAME
 ```
 Update `$REPO_NAME`. Follow the prompts, answering questions to be used when filling out the template
 
@@ -35,7 +35,7 @@ Update `$REPO_NAME`. Follow the prompts, answering questions to be used when fil
 
 Navigate to a current python project and run:
 ```bash
-uvx copier copy gh:msharp9/copy-pasta .
+uvx copier copy https://github.com/msharp9/copy-pasta.git .
 ```
 You will be prompted to ignore or replace any conflicting files.
 
@@ -47,9 +47,13 @@ To update your project to get the latest updates from this template:
 uvx copier update
 ```
 
-Answer yes to `auto_update` and the project gets a weekly GitHub Actions workflow that runs
-`copier update` and opens a PR when there are changes. It needs a `COPIER_UPDATE_TOKEN` secret in the
-project; the generated README says which permissions. It's off by default, for projects that should
+Answer yes to `auto_update` and the project gets a `renovate.json` that enables only Renovate's
+[copier manager](https://docs.renovatebot.com/modules/manager/copier/): when this template has a new
+release, the [Renovate GitHub App](https://github.com/apps/renovate) runs `copier update` and opens a
+PR. Install the App once with access to all your repositories and there is no per-repo setup. Copy from
+the full URL as shown above: Renovate doesn't understand copier's `gh:` shorthand
+([renovate#39938](https://github.com/renovatebot/renovate/issues/39938)), and the answers file keeps
+whatever URL you copied from. For an older project, set `_src_path` in `.copier-answers.yml` to the URL. It's off by default, for projects that should
 manage their own updates. Copier updates to the latest tag, so changes reach projects once they're
 released.
 
@@ -65,7 +69,7 @@ uv run copier copy . template_copy
 
 Or if you push it, you can reference your dev branch name by specifying the --vcs-ref option like so:
 ```bash
-uv run copier copy --vcs-ref $DEV_BRANCH gh:msharp9/copy-pasta path/to/template_copy
+uv run copier copy --vcs-ref $DEV_BRANCH https://github.com/msharp9/copy-pasta.git path/to/template_copy
 ```
 
 

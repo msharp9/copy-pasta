@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 COMMON_FILES = [
@@ -76,13 +78,8 @@ def test_shared_conventions(copie, project_type):
 
 
 def test_ci_pins_actions_by_sha(copie):
-    for project_type, workflow in [
-        ("python", "ci.yml"),
-        ("generic", "ci.yml"),
-        ("generic", "copier-update.yml"),
-    ]:
-        answers = {"project_type": project_type, "auto_update": True}
-        ci = read(copie.copy(extra_answers=answers), f".github/workflows/{workflow}")
+    for project_type in ["python", "generic"]:
+        ci = read(copie.copy(extra_answers={"project_type": project_type}), ".github/workflows/ci.yml")
         uses = [line.split("uses:")[1].strip() for line in ci.splitlines() if "uses:" in line]
         assert uses
         for ref in uses:
@@ -123,14 +120,11 @@ def test_gitignore_data_dirs_only_at_root(copie):
         assert f"{directory}/" not in gitignore
 
 
-def test_auto_update_workflow_only_when_opted_in(copie):
-    workflow = ".github/workflows/copier-update.yml"
+def test_renovate_copier_config_only_when_opted_in(copie):
     opted_in = copie.copy(extra_answers={"auto_update": True})
     default = copie.copy()
 
-    assert not (default.project_dir / workflow).exists()
-    text = read(opted_in, workflow)
-    assert "uvx copier update --defaults" in text
-    assert "${{ secrets.copier_update_token }}" in text
-    assert "github.token" not in text
-    assert "COPIER_UPDATE_TOKEN" not in read(opted_in, "README.md")
+    assert not (default.project_dir / "renovate.json").exists()
+    config = json.loads(read(opted_in, "renovate.json"))
+    assert config["enabledManagers"] == ["copier"]
+    assert "Renovate" not in read(opted_in, "README.md")
