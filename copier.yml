@@ -34,6 +34,14 @@ auto_update:
   default: false
   help: Open a weekly PR that runs copier update to pull in template changes?
 
+_message_after_copy: |
+  {% if auto_update %}
+  The weekly copier-update workflow needs a COPIER_UPDATE_TOKEN repo secret: a fine-grained PAT
+  with Contents, Pull requests and Workflows read and write. Once the GitHub repo exists, run:
+
+      gh secret set COPIER_UPDATE_TOKEN
+  {% endif %}
+
 _skip_if_exists:
   - tests
   - "{{name}}"

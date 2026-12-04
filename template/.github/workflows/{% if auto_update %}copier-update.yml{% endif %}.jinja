@@ -23,7 +23,7 @@ jobs:
           TOKEN: {{ "${{ secrets.copier_update_token }}" }}
         run: |
           if [ -z "${TOKEN}" ]; then
-            echo "::error::Add a COPIER_UPDATE_TOKEN secret; see Template updates in the README."
+            echo "::error::Add a COPIER_UPDATE_TOKEN repo secret: a fine-grained PAT with Contents, Pull requests and Workflows read and write."
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -61,5 +61,7 @@ jobs:
             ```
             {{ "${{ steps.update.outputs.conflicts || 'none' }}" }}
             ```
+
+            If Dependabot and the template both bumped an action pin, keep the newer SHA.
 
             See https://copier.readthedocs.io/en/stable/updating/

@@ -52,22 +52,6 @@ bd hooks install
 Re-run `bd hooks install` after any `uvx prek install`: prek rewrites the hook and drops beads' section.
 {% endif %}
 
-{% if auto_update %}
-### Template updates
-
-`.github/workflows/copier-update.yml` runs `copier update` every Monday and opens or refreshes a
-`copier/update` pull request when the template has a new release. Files with conflicts carry inline
-`<<<<<<<` markers, listed in the PR body. Run it on demand from the Actions tab.
-
-One-time repo setup: add a `COPIER_UPDATE_TOKEN` repository secret, a fine-grained personal access
-token for this repo with **Contents**, **Pull requests** and **Workflows** read and write. The workflow
-fails until it exists. The default Actions token can't push changes to `.github/workflows/`, which
-template releases often touch, and PRs it opens don't run CI.
-
-When Dependabot here and a template release both bump the same action pin, the update PR shows a
-conflict in that workflow file; keep the newer SHA.
-
-{% endif %}
 {% if project_type == 'python' %}
 ### Running Tests
 Run the test suite using `pytest`. This will also check that code coverage is at least 95%.
