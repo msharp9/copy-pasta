@@ -24,7 +24,8 @@
 {% endif %}
 - **Everything is linted and formatted.** The hooks in `.pre-commit-config.yml` are the source of
   truth: run `uvx prek run --all-files`; CI runs the same hooks.
-- **Every PR gets an independent review** before merge. See [PR review](#pr-review).
+- **Every PR gets an independent review** before merge, with the `review-pr` skill from
+  [msharp9/sharp-skills](https://github.com/msharp9/sharp-skills).
 {% if project_type == 'python' %}
 
 ## Commands
@@ -36,33 +37,3 @@ uv run ruff check        # lint
 uv run ruff format       # format
 ```
 {% endif %}
-
-## PR review
-
-After opening a PR, spawn a separate agent with fresh context (not a fork of the author's session) and
-give it this prompt, with the PR number filled in:
-
-> Review the pending changes in PR #N. Flag issues a careful maintainer would block on before merge,
-> in roughly this order:
->
-> 1. Correctness: logic errors, broken invariants, missed edge cases, off-by-one, races,
->    lifetime/memory bugs, error paths that swallow failures.
-> 2. Security: injection, authn/authz mistakes, secret handling, unsafe deserialization, unsafe
->    defaults, TOCTOU.
-> 3. Reliability and performance: blocking the wrong thread, unbounded resource use, accidental
->    O(N²), retries without backoff, silent failure paths.
-> 4. Contract risk: behavior changes callers rely on, silently changed defaults, broken backward
->    compatibility, missing migrations.
->
-> For each finding cite `file:line`, explain why it is wrong (not what the code does), and propose a
-> concrete fix when one is obvious. Be calibrated: if a finding is not high-confidence, say so or skip
-> it. Verify claims against the actual code rather than inferring from names.
->
-> Skip pure style, formatting, naming, and anything a linter or CI already enforces.
->
-> If you find nothing worth fixing, say so plainly.
->
-> Post every finding as a comment on the GitHub PR, including minor non-blocking notes. Then find the
-> agent that wrote the PR and tell it the review is on the PR. If you can't tell which agent wrote it,
-> don't message every agent: make a best guess and ask one at a time. Tell it to challenge each comment
-> and address only what is needed.

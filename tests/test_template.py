@@ -67,7 +67,7 @@ def test_shared_conventions(copie, project_type):
     result = copie.copy(extra_answers={"project_type": project_type})
     agents = read(result, "AGENTS.md")
 
-    for convention in ["commit SHA", "worktree", "No comments in code", "write-adr", "95%", "PR review"]:
+    for convention in ["commit SHA", "worktree", "No comments in code", "write-adr", "95%", "review-pr"]:
         assert convention in agents
     assert ".DS_Store" in read(result, ".gitignore")
     assert "zizmor" in read(result, ".pre-commit-config.yml")
