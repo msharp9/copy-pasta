@@ -53,7 +53,9 @@ release, the [Renovate GitHub App](https://github.com/apps/renovate) runs `copie
 PR. Install the App once with access to all your repositories and there is no per-repo setup. Copy from
 the full URL as shown above: Renovate doesn't understand copier's `gh:` shorthand
 ([renovate#39938](https://github.com/renovatebot/renovate/issues/39938)), and the answers file keeps
-whatever URL you copied from. For an older project, set `_src_path` in `.copier-answers.yml` to the URL. It's off by default, for projects that should
+whatever URL you copied from. To opt in an older project, set `_src_path` in `.copier-answers.yml` to the URL, then run
+`uvx copier update --data auto_update=true`. Renovate only tracks projects whose `_commit` is a release
+tag (as a default copy or update gives you), not a dev-branch copy like `v0.2.0-5-gabc1234`. It's off by default, for projects that should
 manage their own updates. Copier updates to the latest tag, so changes reach projects once they're
 released.
 
