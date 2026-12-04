@@ -132,5 +132,6 @@ def test_auto_update_workflow_only_when_opted_in(copie):
     assert "copier-update.yml" not in read(default, "README.md")
     text = read(opted_in, workflow)
     assert "uvx copier update --defaults" in text
-    assert "${{ secrets.copier_update_token || github.token }}" in text
+    assert "${{ secrets.copier_update_token }}" in text
+    assert "github.token" not in text
     assert "COPIER_UPDATE_TOKEN" in read(opted_in, "README.md")

@@ -48,7 +48,8 @@ uvx copier update
 ```
 
 Answer yes to `auto_update` and the project gets a weekly GitHub Actions workflow that runs
-`copier update` and opens a PR when there are changes. It's off by default, for projects that should
+`copier update` and opens a PR when there are changes. It needs a `COPIER_UPDATE_TOKEN` secret in the
+project; the generated README says which permissions. It's off by default, for projects that should
 manage their own updates. Copier updates to the latest tag, so changes reach projects once they're
 released.
 
