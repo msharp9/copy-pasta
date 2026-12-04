@@ -47,6 +47,11 @@ To update your project to get the latest updates from this template:
 uvx copier update
 ```
 
+Answer yes to `auto_update` and the project gets a weekly GitHub Actions workflow that runs
+`copier update` and opens a PR when there are changes. It's off by default, for projects that should
+manage their own updates. Copier updates to the latest tag, so changes reach projects once they're
+released.
+
 
 ## Development
 

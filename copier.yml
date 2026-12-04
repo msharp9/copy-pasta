@@ -29,6 +29,11 @@ use_beads:
   default: false
   help: Does this project track issues with beads (bd)?
 
+auto_update:
+  type: bool
+  default: false
+  help: Open a weekly PR that runs copier update to pull in template changes?
+
 _skip_if_exists:
   - tests
   - "{{name}}"

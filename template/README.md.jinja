@@ -52,6 +52,18 @@ bd hooks install
 Re-run `bd hooks install` after any `uvx prek install`: prek rewrites the hook and drops beads' section.
 {% endif %}
 
+{% if auto_update %}
+### Template updates
+
+`.github/workflows/copier-update.yml` runs `copier update` every Monday and opens or refreshes a
+`copier/update` pull request when the template has a new release. Files with conflicts carry inline
+`<<<<<<<` markers, listed in the PR body. Run it on demand from the Actions tab.
+
+One-time repo setup: enable **Settings > Actions > General > Allow GitHub Actions to create and approve
+pull requests**. PRs opened with the default token don't trigger CI; to have them run CI, add a
+`COPIER_UPDATE_TOKEN` secret (a fine-grained PAT with contents and pull-requests write).
+
+{% endif %}
 {% if project_type == 'python' %}
 ### Running Tests
 Run the test suite using `pytest`. This will also check that code coverage is at least 95%.
