@@ -1,6 +1,10 @@
 ---
 _min_copier_version: 9.3.1
 _subdirectory: template
+_envops:
+  trim_blocks: true
+  lstrip_blocks: true
+  keep_trailing_newline: true
 
 name:
   type: str
@@ -11,6 +15,14 @@ description:
   type: str
   default: Default project description
   help: Short project description to be used in configs
+
+project_type:
+  type: str
+  default: python
+  choices:
+    - python
+    - generic
+  help: What kind of project is this? (generic has no language scaffold)
 
 use_beads:
   type: bool

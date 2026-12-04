@@ -1,0 +1,39 @@
+# Agent instructions
+
+{{ name }}: {{ description }}
+
+## Conventions
+
+- **Pin third-party code by commit SHA**, with the version in a trailing comment: GitHub Actions `uses:`
+  and pre-commit `rev:`. A tag can be moved to point at different code; a SHA can't. zizmor enforces
+  this for workflows. Dependabot updates the workflow pins; update hook revs with
+  `uvx prek autoupdate --freeze`.
+- **Work in a git worktree on its own branch** and open a PR for every change. Other sessions may share
+  this checkout.
+- **No comments in code.** Names and structure carry the meaning. A comment is only for something the
+  code can't say, such as a workaround for an upstream bug, and has to justify itself.
+- **Keep notes in {{ 'beads' if use_beads else 'the issue tracker' }}, not docs.** Docs are for users:
+  short and succinct.
+- **Record decisions that are expensive to reverse as ADRs** in `docs/decisions/` with the `write-adr`
+  skill from [msharp9/sharp-skills](https://github.com/msharp9/sharp-skills).
+{% if project_type == 'python' %}
+- **Test coverage stays at 95% or above.** `uv run pytest` fails below it (`fail_under` in
+  `pyproject.toml`).
+{% else %}
+- **Test coverage stays at 95% or above.**
+{% endif %}
+- **Everything is linted and formatted.** The hooks in `.pre-commit-config.yml` are the source of
+  truth: run `uvx prek run --all-files`; CI runs the same hooks.
+- **Every PR gets an independent review** before merge, with the `review-pr` skill from
+  [msharp9/sharp-skills](https://github.com/msharp9/sharp-skills).
+{% if project_type == 'python' %}
+
+## Commands
+
+```bash
+uv sync                  # install
+uv run pytest            # tests + coverage
+uv run ruff check        # lint
+uv run ruff format       # format
+```
+{% endif %}
