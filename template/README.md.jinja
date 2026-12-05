@@ -2,6 +2,12 @@
 
 {{ description }}
 
+{% if project_type == 'go' %}
+## Setup
+
+Install the Go version in `go.mod` and [golangci-lint](https://golangci-lint.run/welcome/install/).
+
+{% endif %}
 {% if project_type == 'python' %}
 ## Setup
 
@@ -68,6 +74,17 @@ uv run ruff check
 Format code:
 ```bash
 uv run ruff format
+```
+{% elif project_type == 'go' %}
+### Running Tests
+```bash
+go test -race ./...
+```
+
+### Linting
+```bash
+go vet ./...
+golangci-lint run
 ```
 {% else %}
 ### Linting

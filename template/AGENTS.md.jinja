@@ -37,4 +37,14 @@ uv run pytest            # tests + coverage
 uv run ruff check        # lint
 uv run ruff format       # format
 ```
+{% elif project_type == 'go' %}
+
+## Commands
+
+```bash
+go build ./...           # build
+go test -race ./...      # tests
+go vet ./...             # vet
+golangci-lint run        # lint
+```
 {% endif %}
