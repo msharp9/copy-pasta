@@ -38,8 +38,9 @@ Navigate to a current python project and run:
 ```bash
 uvx copier copy https://github.com/msharp9/copy-pasta.git .
 ```
-You will be prompted to ignore or replace any conflicting files. `AGENTS.md`, `README.md`,
-`.github/workflows/ci.yml` and `.github/dependabot.yml` are never overwritten if they already exist.
+You will be prompted to ignore or replace any conflicting files; resolve them on this first copy.
+`README.md` is project-owned: it is written once and never touched again, including by `copier update`.
+Everything else keeps receiving template updates.
 
 ### Update your project
 

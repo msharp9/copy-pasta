@@ -1,8 +1,10 @@
 import json
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
-from copier import run_copy
+from copier import run_copy, run_update
 
 COMMON_FILES = [
     ".copier-answers.yml",
@@ -160,14 +162,37 @@ def test_gitignore_beads_entries_only_when_used(copie):
     assert ".dolt/" not in without
 
 
-def test_existing_files_are_not_overwritten(copie, tmp_path):
+def test_existing_readme_is_not_overwritten(copie, tmp_path):
     target = tmp_path / "existing"
-    (target / ".github/workflows").mkdir(parents=True)
-    existing = ["AGENTS.md", "README.md", ".github/workflows/ci.yml", ".github/dependabot.yml"]
-    for path in existing:
-        (target / path).write_text("mine\n")
+    target.mkdir()
+    (target / "README.md").write_text("mine\n")
 
     run_copy(str(Path(__file__).parent.parent), target, data={"project_type": "go"}, defaults=True, vcs_ref="HEAD")
 
-    for path in existing:
-        assert (target / path).read_text() == "mine\n"
+    assert (target / "README.md").read_text() == "mine\n"
+
+
+def test_update_delivers_template_changes(tmp_path):
+    def git(*args, cwd):
+        subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+    src = tmp_path / "src"
+    shutil.copytree(Path(__file__).parent.parent, src, ignore=shutil.ignore_patterns(".git", ".venv"))
+    git("init", "-q", cwd=src)
+    git("add", "-A", cwd=src)
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "v1", cwd=src)
+    git("tag", "v1.0.0", cwd=src)
+    dst = tmp_path / "dst"
+    run_copy(str(src), dst, data={"project_type": "go"}, defaults=True)
+    git("init", "-q", cwd=dst)
+    git("add", "-A", cwd=dst)
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "gen", cwd=dst)
+
+    agents = src / "template" / "AGENTS.md.jinja"
+    agents.write_text(agents.read_text() + "\n- **New convention.**\n")
+    git("add", "-A", cwd=src)
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "v2", cwd=src)
+    git("tag", "v2.0.0", cwd=src)
+    run_update(dst, defaults=True, overwrite=True)
+
+    assert "New convention" in (dst / "AGENTS.md").read_text()

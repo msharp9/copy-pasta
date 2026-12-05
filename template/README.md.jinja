@@ -5,6 +5,7 @@
 {% if project_type == 'go' %}
 ## Setup
 
+This type expects a Go module: run `go mod init` first (CI reads the Go version from `go.mod`).
 Install the Go version in `go.mod` and [golangci-lint](https://golangci-lint.run/welcome/install/).
 
 {% endif %}

@@ -42,9 +42,6 @@ _message_after_copy: |
   {% endif %}
 
 _skip_if_exists:
-  - AGENTS.md
   - README.md
-  - .github/workflows/ci.yml
-  - .github/dependabot.yml
   - tests
   - "{{name}}"
