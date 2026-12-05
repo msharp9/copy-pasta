@@ -7,6 +7,14 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 7
+{% if project_type == 'go' %}
+  - package-ecosystem: "gomod"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+{% endif %}
 {% if project_type == 'python' %}
   - package-ecosystem: "uv"
     directory: "/"

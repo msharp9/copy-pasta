@@ -21,6 +21,7 @@ project_type:
   default: python
   choices:
     - python
+    - go
     - generic
   help: What kind of project is this? (generic has no language scaffold)
 
@@ -41,5 +42,6 @@ _message_after_copy: |
   {% endif %}
 
 _skip_if_exists:
+  - README.md
   - tests
   - "{{name}}"
