@@ -1,9 +1,11 @@
 import json
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
+import yaml
 from copier import run_copy, run_update
 
 COMMON_FILES = [
@@ -13,7 +15,7 @@ COMMON_FILES = [
     ".github/workflows/ci.yml",
     ".github/zizmor.yml",
     ".gitignore",
-    ".pre-commit-config.yml",
+    "prek.toml",
     "AGENTS.md",
     "README.md",
 ]
@@ -92,7 +94,7 @@ def test_generic_has_no_python_scaffold(copie):
     assert result.exit_code == 0
     for path in ["pyproject.toml", "src", "tests"]:
         assert not (result.project_dir / path).exists(), f"{path} should not exist in a generic project"
-    for path in [".gitignore", ".pre-commit-config.yml", ".github/workflows/ci.yml", "README.md", "AGENTS.md"]:
+    for path in [".gitignore", "prek.toml", ".github/workflows/ci.yml", "README.md", "AGENTS.md"]:
         text = read(result, path)
         for python_only in ["uv ", "ruff", "pytest", "__pycache__"]:
             assert python_only not in text, f"{python_only!r} leaked into generic {path}"
@@ -113,8 +115,43 @@ def test_shared_conventions(copie, project_type):
         assert convention in agents
     assert ".DS_Store" in read(result, ".gitignore")
     assert ".worktrees/" in read(result, ".gitignore").splitlines()
-    assert "zizmor" in read(result, ".pre-commit-config.yml")
+    assert "zizmor" in read(result, "prek.toml")
     assert "hash-pin" in read(result, ".github/zizmor.yml")
+
+
+@pytest.mark.parametrize("project_type", ["python", "go", "generic"])
+def test_prek_config(copie, project_type):
+    result = copie.copy(extra_answers={"project_type": project_type})
+    config = tomllib.loads(read(result, "prek.toml"))
+    repos = {repo["repo"]: repo for repo in config["repos"]}
+
+    assert not (result.project_dir / ".pre-commit-config.yml").exists()
+    for url in ["https://github.com/rhysd/actionlint", "https://github.com/gitleaks/gitleaks"]:
+        assert len(repos[url]["rev"]) == 40, f"{url} is not pinned by SHA"
+    hook_ids = {hook["id"] for repo in config["repos"] for hook in repo["hooks"]}
+    assert {"actionlint", "gitleaks", "zizmor", "detect-private-key"} <= hook_ids
+    assert ("ruff" in hook_ids) == (project_type == "python")
+    assert "pre-commit" not in read(result, "AGENTS.md").replace("pre-commit hook", "")
+    assert "pre-commit" not in read(result, "README.md")
+
+
+def test_prek_skips_beads_only_when_used(copie):
+    with_beads = tomllib.loads(read(copie.copy(extra_answers={"use_beads": True}), "prek.toml"))
+    without = tomllib.loads(read(copie.copy(), "prek.toml"))
+
+    assert with_beads["exclude"] == "^\\.beads/"
+    assert "exclude" not in without
+
+
+@pytest.mark.parametrize("project_type", ["python", "go", "generic"])
+def test_ci_scans_full_history_for_secrets(copie, project_type):
+    ci = yaml.safe_load(read(copie.copy(extra_answers={"project_type": project_type}), ".github/workflows/ci.yml"))
+    steps = ci["jobs"]["secrets"]["steps"]
+
+    assert steps[0]["with"]["fetch-depth"] == 0
+    scan = steps[1]["run"]
+    assert "ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:" in scan
+    assert " git /repo " in scan
 
 
 def test_ci_pins_actions_by_sha(copie):
