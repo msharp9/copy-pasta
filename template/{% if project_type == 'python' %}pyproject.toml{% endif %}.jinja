@@ -5,6 +5,9 @@ description = "{{ description }}"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
+{% if backend == 'fastapi' %}
+    "fastapi[standard]>=0.165.2",
+{% endif %}
 ]
 
 [dependency-groups]

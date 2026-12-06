@@ -19,6 +19,23 @@ COMMON_FILES = [
 ]
 GO_GITIGNORE = ["/bin/", "coverage.out", "*.test", ".DS_Store"]
 PYTHON_FILES = ["src/main.py", "pyproject.toml", "tests/test_main.py"]
+FASTAPI_FILES = ["src/api.py", "tests/test_api.py"]
+NEXTJS_FILES = [
+    "frontend/AGENTS.md",
+    "frontend/app/globals.css",
+    "frontend/app/layout.tsx",
+    "frontend/app/page.test.tsx",
+    "frontend/app/page.tsx",
+    "frontend/components.json",
+    "frontend/e2e/home.spec.ts",
+    "frontend/eslint.config.mjs",
+    "frontend/lib/site.ts",
+    "frontend/lib/utils.ts",
+    "frontend/package.json",
+    "frontend/playwright.config.ts",
+    "frontend/tsconfig.json",
+    "frontend/vitest.config.ts",
+]
 
 
 def read(result, path):
@@ -196,3 +213,65 @@ def test_update_delivers_template_changes(tmp_path):
     run_update(dst, defaults=True, overwrite=True)
 
     assert "New convention" in (dst / "AGENTS.md").read_text()
+
+
+@pytest.mark.parametrize(
+    ("backend", "frontend"),
+    [("none", "none"), ("fastapi", "none"), ("none", "nextjs"), ("fastapi", "nextjs")],
+)
+def test_backend_and_frontend_combinations(copie, backend, frontend):
+    result = copie.copy(extra_answers={"backend": backend, "frontend": frontend})
+
+    assert result.exit_code == 0
+    for path in FASTAPI_FILES:
+        assert (result.project_dir / path).exists() == (backend == "fastapi"), path
+    for path in NEXTJS_FILES:
+        assert (result.project_dir / path).exists() == (frontend == "nextjs"), path
+    assert ("fastapi" in read(result, "pyproject.toml")) == (backend == "fastapi")
+    assert ("frontend:" in read(result, ".github/workflows/ci.yml")) == (frontend == "nextjs")
+    assert ('"npm"' in read(result, ".github/dependabot.yml")) == (frontend == "nextjs")
+    assert ("/frontend/node_modules/" in read(result, ".gitignore")) == (frontend == "nextjs")
+    for doc in ["AGENTS.md", "README.md"]:
+        assert ("fastapi dev src/api.py" in read(result, doc)) == (backend == "fastapi")
+        assert ("npm run dev" in read(result, doc)) == (frontend == "nextjs")
+    assert not (result.project_dir / "frontend" / "package-lock.json").exists()
+
+
+def test_fastapi_app_title_survives_any_name(copie):
+    result = copie.copy(extra_answers={"name": 'My "quoted" <app>', "backend": "fastapi", "frontend": "nextjs"})
+
+    assert result.exit_code == 0
+    assert json.loads(read(result, "frontend/lib/site.ts").removeprefix("export const siteName = ").rstrip(";\n")) == (
+        'My "quoted" <app>'
+    )
+    compile(read(result, "src/api.py"), "api.py", "exec")
+
+
+def test_frontend_lib_is_not_gitignored(copie):
+    result = copie.copy(extra_answers={"frontend": "nextjs"})
+    project = result.project_dir
+
+    subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+    ignored = subprocess.run(["git", "check-ignore", "-q", "frontend/lib/utils.ts"], cwd=project, check=False)
+    assert ignored.returncode == 1
+
+
+@pytest.mark.parametrize("project_type", ["go", "generic"])
+@pytest.mark.parametrize("answer", [{"backend": "fastapi"}, {"frontend": "nextjs"}])
+def test_backend_and_frontend_need_python(tmp_path, project_type, answer):
+    with pytest.raises(ValueError, match="needs project_type python"):
+        run_copy(
+            str(Path(__file__).parent.parent),
+            tmp_path / "project",
+            data={"project_type": project_type, **answer},
+            defaults=True,
+            vcs_ref="HEAD",
+        )
+
+
+@pytest.mark.parametrize("project_type", ["go", "generic"])
+def test_backend_and_frontend_not_recorded_for_other_types(copie, project_type):
+    answers = read(copie.copy(extra_answers={"project_type": project_type}), ".copier-answers.yml")
+
+    assert "backend" not in answers
+    assert "frontend" not in answers

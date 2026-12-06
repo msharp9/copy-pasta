@@ -194,3 +194,18 @@ dmypy.json
 # Cython debug symbols
 cython_debug/
 {% endif %}
+{% if frontend == 'nextjs' %}
+
+# Next.js frontend
+/frontend/node_modules/
+/frontend/.next/
+/frontend/out/
+/frontend/coverage/
+/frontend/playwright-report/
+/frontend/test-results/
+/frontend/next-env.d.ts
+*.tsbuildinfo
+npm-debug.log*
+.env*.local
+!/frontend/lib/
+{% endif %}
