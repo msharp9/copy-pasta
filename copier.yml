@@ -25,6 +25,26 @@ project_type:
     - generic
   help: What kind of project is this? (generic has no language scaffold)
 
+backend:
+  type: str
+  default: none
+  choices:
+    - none
+    - fastapi
+  when: "{{ project_type == 'python' }}"
+  help: Add a web backend? (fastapi adds an app with /health in src/api.py)
+  validator: "{% if backend != 'none' and project_type != 'python' %}backend needs project_type python{% endif %}"
+
+frontend:
+  type: str
+  default: none
+  choices:
+    - none
+    - nextjs
+  when: "{{ project_type == 'python' }}"
+  help: Add a web frontend? (nextjs adds a Next.js app in frontend/)
+  validator: "{% if frontend != 'none' and project_type != 'python' %}frontend needs project_type python{% endif %}"
+
 use_beads:
   type: bool
   default: false
@@ -36,6 +56,10 @@ auto_update:
   help: Let Renovate open a PR with copier update when this template has a new release?
 
 _message_after_copy: |
+  {% if frontend == 'nextjs' %}
+  Generate the frontend lockfile and commit it before pushing; CI runs npm ci:
+    cd frontend && npm install
+  {% endif %}
   {% if auto_update %}
   Template updates arrive as Renovate PRs once the Renovate GitHub App can see this repo:
   https://github.com/apps/renovate

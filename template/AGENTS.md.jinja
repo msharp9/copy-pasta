@@ -36,7 +36,26 @@ uv sync                  # install
 uv run pytest            # tests + coverage
 uv run ruff check        # lint
 uv run ruff format       # format
+{%     if backend == 'fastapi' %}
+uv run fastapi dev src/api.py  # backend dev server on :8000
+{%     endif %}
 ```
+{%     if frontend == 'nextjs' %}
+
+The Next.js app lives in `frontend/` and has its own `AGENTS.md`; read it before changing frontend code.
+Run these from `frontend/`:
+
+```bash
+npm install              # install
+npm run dev              # dev server on :3000
+npm test                 # unit tests (Vitest)
+npm run test:e2e         # end-to-end tests (Playwright)
+npm run lint             # ESLint
+npm run typecheck        # tsc
+npm run format           # Prettier
+npx shadcn add <name>    # add a shadcn/ui component
+```
+{%     endif %}
 {% elif project_type == 'go' %}
 
 ## Commands

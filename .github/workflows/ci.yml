@@ -27,11 +27,12 @@ jobs:
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           uv run copier copy --defaults --vcs-ref=HEAD . test_template
           uv run copier copy --defaults --vcs-ref=HEAD --data project_type=generic . test_generic
+          uv run copier copy --defaults --vcs-ref=HEAD --data backend=fastapi --data frontend=nextjs . test_web
       - name: Lint code
         run: |
           uv run j2lint template --ignore S6
           uv run yamllint . --no-warnings
-          uv run zizmor .github test_template/.github test_generic/.github
+          uv run zizmor .github test_template/.github test_generic/.github test_web/.github
       - name: Run Format and Lint Checks
         run: |
           uv run ruff check .
@@ -40,3 +41,33 @@ jobs:
         run: |
           uv run pytest
           PYTHONPATH=test_template uv run pytest test_template/tests
+          uv run --directory test_web --group dev pytest
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the latest version of uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Generate a Next.js project
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          uv sync
+          uv run copier copy --defaults --vcs-ref=HEAD --data frontend=nextjs . test_web
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: test_web/frontend/.nvmrc
+      - name: Check the generated frontend
+        working-directory: test_web/frontend
+        run: |
+          npm install
+          npm run lint
+          npm run typecheck
+          npm run format:check
+          npm test
+          npm run build
+          npx playwright install --with-deps chromium
+          npm run test:e2e

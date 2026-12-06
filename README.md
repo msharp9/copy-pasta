@@ -2,7 +2,11 @@
 
 Project template using copier as the engine. Pick a project type when you copy it:
 
-- `python`: uv, ruff, pytest with a 95% coverage floor.
+- `python`: uv, ruff, pytest with a 95% coverage floor. Two optional add-ons:
+  - `backend: fastapi`: a FastAPI app in `src/api.py` with a tested `/health` route.
+  - `frontend: nextjs`: a Next.js app in `frontend/` (React, Tailwind, shadcn/ui, ESLint, Prettier,
+    Vitest, Playwright, npm) with its own CI job, Dependabot entry and Node version in `.nvmrc`. No lockfile is shipped, like
+    `uv.lock`: run `npm install` in `frontend/` and commit `package-lock.json` before the first push.
 - `go`: Go-aware `.gitignore`, `go test -race` and golangci-lint in CI, gomod Dependabot.
 - `generic`: no language scaffold.
 
