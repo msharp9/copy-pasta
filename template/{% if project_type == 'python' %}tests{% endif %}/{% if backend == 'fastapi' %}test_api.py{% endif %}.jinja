@@ -1,6 +1,15 @@
+{% if frontend == 'vite-react' %}
+from pathlib import Path
+
+from fastapi import APIRouter, FastAPI
+{% endif %}
 from fastapi.testclient import TestClient
 
+{% if frontend == 'vite-react' %}
+from api import app, health, serve_frontend
+{% else %}
 from api import app
+{% endif %}
 
 client = TestClient(app)
 
@@ -10,3 +19,63 @@ def test_health():
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+{% if frontend == 'vite-react' %}
+
+
+def build_frontend(dist: Path) -> Path:
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<h1>app</h1>")
+    (dist / "favicon.svg").write_text("<svg></svg>")
+    (dist / "assets" / "app.js").write_text("console.log('app')")
+    return dist
+
+
+def frontend_client(dist: Path) -> TestClient:
+    spa = FastAPI()
+    spa.get("/health")(health)
+    serve_frontend(spa, dist)
+    router = APIRouter(prefix="/api")
+    router.get("/items")(lambda: ["item"])
+    spa.include_router(router)
+    return TestClient(spa)
+
+
+def test_serves_the_built_frontend(tmp_path):
+    spa = frontend_client(build_frontend(tmp_path / "dist"))
+
+    assert spa.get("/").text == "<h1>app</h1>"
+    assert spa.get("/assets/app.js").text == "console.log('app')"
+    assert spa.get("/favicon.svg").text == "<svg></svg>"
+    assert spa.get("/some/client/route").text == "<h1>app</h1>"
+
+
+def test_fallback_stays_inside_the_build(tmp_path):
+    (tmp_path / "secret.txt").write_text("secret")
+    spa = frontend_client(build_frontend(tmp_path / "dist"))
+
+    assert spa.get("/%2e%2e/secret.txt").text == "<h1>app</h1>"
+
+
+def test_routes_added_after_the_frontend_stay_reachable(tmp_path):
+    spa = frontend_client(build_frontend(tmp_path / "dist"))
+
+    assert spa.get("/health").json() == {"status": "ok"}
+    assert spa.get("/api/items").json() == ["item"]
+
+
+def test_api_and_asset_misses_stay_404(tmp_path):
+    spa = frontend_client(build_frontend(tmp_path / "dist"))
+
+    assert spa.get("/api/missing").status_code == 404
+    assert spa.get("/api/missing").json() == {"detail": "Not Found"}
+    assert spa.get("/assets/missing.js").status_code == 404
+    assert spa.post("/some/client/route").status_code == 404
+    assert spa.post("/health").status_code == 405
+
+
+def test_skips_the_frontend_until_it_is_built(tmp_path):
+    spa = frontend_client(tmp_path / "dist")
+
+    assert spa.get("/").status_code == 404
+    assert spa.get("/health").json() == {"status": "ok"}
+{% endif %}

@@ -15,9 +15,15 @@ export default defineConfig({
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
+{% if frontend == 'nextjs' %}
     command: process.env.CI
       ? "npm run start -- --hostname 127.0.0.1 --port 3100"
       : "npm run dev -- --hostname 127.0.0.1 --port 3100",
+{% else %}
+    command: process.env.CI
+      ? "npm run preview -- --host 127.0.0.1 --port 3100 --strictPort"
+      : "npm run dev -- --host 127.0.0.1 --port 3100 --strictPort",
+{% endif %}
     url: baseURL,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,

@@ -52,6 +52,33 @@ npm run dev
 ```
 
 It serves on http://localhost:3000. Commit `frontend/package-lock.json`: CI installs with `npm ci`.
+{%     elif frontend == 'vite-react' %}
+
+### Frontend
+
+The Vite React app in `frontend/` uses npm. Install the [Node.js](https://nodejs.org/) version in `frontend/.nvmrc`
+(`nvm install` reads it), then:
+
+```bash
+cd frontend
+npm install
+npx playwright install chromium
+npm run dev
+```
+
+It serves on http://localhost:5173. Commit `frontend/package-lock.json`: CI installs with `npm ci`.
+{%         if backend == 'fastapi' %}
+The dev server proxies `/api` and `/health` to the backend on :8000.
+
+For production, build the frontend and the backend serves it at http://localhost:8000:
+
+```bash
+cd frontend && npm run build && cd ..
+uv run fastapi run src/api.py
+```
+{%         else %}
+`npm run build` writes a static site to `frontend/dist` for any static host.
+{%         endif %}
 {%     endif %}
 
 {% endif %}
@@ -99,7 +126,7 @@ Format code:
 ```bash
 uv run ruff format
 ```
-{%     if frontend == 'nextjs' %}
+{%     if frontend != 'none' %}
 
 ### Frontend checks
 Run from `frontend/`; CI runs the same:
