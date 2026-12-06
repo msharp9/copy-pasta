@@ -366,3 +366,24 @@ def test_backend_and_frontend_not_recorded_for_other_types(copie, project_type):
 
     assert "backend" not in answers
     assert "frontend" not in answers
+
+
+def test_python_version_is_the_template_s_current_stable(copie):
+    result = copie.copy()
+
+    assert "python_version" not in result.answers
+    assert read(result, ".python-version") == "3.14\n"
+    pyproject = read(result, "pyproject.toml")
+    assert 'requires-python = ">=3.14"' in pyproject
+    assert 'target-version = "py314"' in pyproject
+    assert 'python-version: "3.14"' in read(result, ".github/workflows/ci.yml")
+
+
+@pytest.mark.parametrize("project_type", ["go", "generic"])
+def test_python_version_only_for_python(copie, project_type):
+    result = copie.copy(extra_answers={"project_type": project_type})
+
+    assert result.exit_code == 0
+    assert "python_version" not in result.answers
+    assert not (result.project_dir / ".python-version").exists()
+    assert "python-version" not in read(result, ".github/workflows/ci.yml")
