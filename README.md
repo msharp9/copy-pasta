@@ -3,6 +3,7 @@
 Project template using copier as the engine. Pick a project type when you copy it:
 
 - `python`: uv, ruff, pytest with a 95% coverage floor.
+- `go`: Go-aware `.gitignore`, `go test -race` and golangci-lint in CI, gomod Dependabot.
 - `generic`: no language scaffold.
 
 Every project gets an `AGENTS.md` with shared agent conventions, SHA-pinned CI, zizmor, Dependabot and
@@ -37,7 +38,9 @@ Navigate to a current python project and run:
 ```bash
 uvx copier copy https://github.com/msharp9/copy-pasta.git .
 ```
-You will be prompted to ignore or replace any conflicting files.
+You will be prompted to ignore or replace any conflicting files; resolve them on this first copy.
+`README.md` is project-owned: it is written once and never touched again, including by `copier update`.
+Everything else keeps receiving template updates.
 
 ### Update your project
 

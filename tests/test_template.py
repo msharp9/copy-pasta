@@ -1,6 +1,10 @@
 import json
+import shutil
+import subprocess
+from pathlib import Path
 
 import pytest
+from copier import run_copy, run_update
 
 COMMON_FILES = [
     ".copier-answers.yml",
@@ -13,6 +17,7 @@ COMMON_FILES = [
     "AGENTS.md",
     "README.md",
 ]
+GO_GITIGNORE = ["/bin/", "coverage.out", "*.test", ".DS_Store"]
 PYTHON_FILES = ["src/main.py", "pyproject.toml", "tests/test_main.py"]
 
 
@@ -30,7 +35,7 @@ def test_template(copie):
     assert result.answers["project_type"] == "python"
 
 
-@pytest.mark.parametrize("project_type", ["python", "generic"])
+@pytest.mark.parametrize("project_type", ["python", "go", "generic"])
 def test_common_files(copie, project_type):
     result = copie.copy(extra_answers={"project_type": project_type})
 
@@ -64,7 +69,7 @@ def test_rejects_unknown_project_type(copie):
     assert result.exit_code != 0
 
 
-@pytest.mark.parametrize("project_type", ["python", "generic"])
+@pytest.mark.parametrize("project_type", ["python", "go", "generic"])
 def test_shared_conventions(copie, project_type):
     result = copie.copy(extra_answers={"project_type": project_type})
     agents = read(result, "AGENTS.md")
@@ -78,7 +83,7 @@ def test_shared_conventions(copie, project_type):
 
 
 def test_ci_pins_actions_by_sha(copie):
-    for project_type in ["python", "generic"]:
+    for project_type in ["python", "go", "generic"]:
         ci = read(copie.copy(extra_answers={"project_type": project_type}), ".github/workflows/ci.yml")
         uses = [line.split("uses:")[1].strip() for line in ci.splitlines() if "uses:" in line]
         assert uses
@@ -128,3 +133,66 @@ def test_renovate_copier_config_only_when_opted_in(copie):
     config = json.loads(read(opted_in, "renovate.json"))
     assert config["enabledManagers"] == ["copier"]
     assert "Renovate" not in read(opted_in, "README.md")
+
+
+def test_go_project(copie):
+    result = copie.copy(extra_answers={"project_type": "go"})
+
+    for path in ["pyproject.toml", "src", "tests"]:
+        assert not (result.project_dir / path).exists()
+    gitignore = read(result, ".gitignore").splitlines()
+    for entry in GO_GITIGNORE:
+        assert entry in gitignore
+    assert "go test -race ./..." in read(result, "AGENTS.md")
+    assert "golangci-lint run" in read(result, "AGENTS.md")
+    ci = read(result, ".github/workflows/ci.yml")
+    assert "go-version-file: go.mod" in ci
+    assert "go test -race" in ci
+    assert "golangci-lint-action" in ci
+    assert "gomod" in read(result, ".github/dependabot.yml")
+    assert "/bin/" not in read(copie.copy(extra_answers={"project_type": "generic"}), ".gitignore")
+
+
+def test_gitignore_beads_entries_only_when_used(copie):
+    with_beads = read(copie.copy(extra_answers={"use_beads": True}), ".gitignore").splitlines()
+    without = read(copie.copy(), ".gitignore").splitlines()
+
+    assert ".dolt/" in with_beads
+    assert ".beads/proxieddb/" in with_beads
+    assert ".dolt/" not in without
+
+
+def test_existing_readme_is_not_overwritten(copie, tmp_path):
+    target = tmp_path / "existing"
+    target.mkdir()
+    (target / "README.md").write_text("mine\n")
+
+    run_copy(str(Path(__file__).parent.parent), target, data={"project_type": "go"}, defaults=True, vcs_ref="HEAD")
+
+    assert (target / "README.md").read_text() == "mine\n"
+
+
+def test_update_delivers_template_changes(tmp_path):
+    def git(*args, cwd):
+        subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+    src = tmp_path / "src"
+    shutil.copytree(Path(__file__).parent.parent, src, ignore=shutil.ignore_patterns(".git", ".venv"))
+    git("init", "-q", cwd=src)
+    git("add", "-A", cwd=src)
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "v1", cwd=src)
+    git("tag", "v1.0.0", cwd=src)
+    dst = tmp_path / "dst"
+    run_copy(str(src), dst, data={"project_type": "go"}, defaults=True)
+    git("init", "-q", cwd=dst)
+    git("add", "-A", cwd=dst)
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "gen", cwd=dst)
+
+    agents = src / "template" / "AGENTS.md.jinja"
+    agents.write_text(agents.read_text() + "\n- **New convention.**\n")
+    git("add", "-A", cwd=src)
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "v2", cwd=src)
+    git("tag", "v2.0.0", cwd=src)
+    run_update(dst, defaults=True, overwrite=True)
+
+    assert "New convention" in (dst / "AGENTS.md").read_text()

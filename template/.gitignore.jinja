@@ -21,6 +21,22 @@ Thumbs.db
 
 # Models
 /models/
+{% if use_beads %}
+
+# Beads / Dolt files
+.dolt/
+.beads/*.db
+.beads-credential-key
+.beads/proxieddb/
+*.gate.lock*
+{% endif %}
+{% if project_type == 'go' %}
+
+# Build and test output
+/bin/
+coverage.out
+*.test
+{% endif %}
 {% if project_type == 'python' %}
 
 # Byte-compiled / optimized / DLL files
