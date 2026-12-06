@@ -387,3 +387,28 @@ def test_python_version_only_for_python(copie, project_type):
     assert "python_version" not in result.answers
     assert not (result.project_dir / ".python-version").exists()
     assert "python-version" not in read(result, ".github/workflows/ci.yml")
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        {},
+        {"name": "my-app", "description": "A hyphenated app"},
+        {"name": "x", "description": "It's a thing", "use_beads": True, "auto_update": True},
+    ],
+)
+def test_python_project_passes_its_own_lint(copie, answers):
+    result = copie.copy(extra_answers=answers)
+
+    lint = read(result, "pyproject.toml")
+    assert 'extend-select = ["I", "UP", "B", "SIM"]' in lint
+    for command in (["check"], ["format", "--check"]):
+        run = subprocess.run(
+            ["uv", "run", "--project", ".", "--only-group", "dev", "ruff", *command, "."],
+            check=False,
+            cwd=result.project_dir,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        assert run.returncode == 0, run.stdout + run.stderr
