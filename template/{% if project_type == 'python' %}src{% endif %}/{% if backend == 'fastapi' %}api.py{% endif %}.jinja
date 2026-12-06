@@ -1,8 +1,42 @@
+{% if frontend == 'vite-react' %}
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException
+from starlette.responses import Response
+from starlette.types import Scope
+
+FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+
+
+class SPAStaticFiles(StaticFiles):
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        try:
+            return await super().get_response(path, scope)
+        except HTTPException as error:
+            if error.status_code != 404:
+                raise
+            return await super().get_response("index.html", scope)
+
+
+{% else %}
 from fastapi import FastAPI
 
+{% endif %}
 app = FastAPI(title={{ name | tojson }})
 
 
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+{% if frontend == 'vite-react' %}
+
+
+def mount_frontend(app: FastAPI, dist: Path) -> None:
+    if dist.is_dir():
+        app.mount("/", SPAStaticFiles(directory=dist, html=True), name="frontend")
+
+
+mount_frontend(app, FRONTEND_DIST)
+{% endif %}

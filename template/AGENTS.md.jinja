@@ -55,6 +55,30 @@ npm run typecheck        # tsc
 npm run format           # Prettier
 npx shadcn add <name>    # add a shadcn/ui component
 ```
+{%     elif frontend == 'vite-react' %}
+
+The Vite React app lives in `frontend/`. Run these from `frontend/`:
+
+```bash
+npm install              # install
+npm run dev              # dev server on :5173
+npm run build            # production build in frontend/dist
+npm test                 # unit tests (Vitest)
+npm run test:e2e         # end-to-end tests (Playwright)
+npm run lint             # ESLint
+npm run typecheck        # tsc
+npm run format           # Prettier
+npx shadcn add <name>    # add a shadcn/ui component
+```
+{%         if backend == 'fastapi' %}
+
+In production the FastAPI app serves `frontend/dist` at `/`, so build the frontend before starting the
+backend. Keep API routes under `/api`: the dev server proxies `/api` and `/health` to :8000, and any
+other path that isn't a built file falls back to `index.html` for client-side routing.
+{%         else %}
+
+The build in `frontend/dist` is static: serve it from any static host.
+{%         endif %}
 {%     endif %}
 {% elif project_type == 'go' %}
 

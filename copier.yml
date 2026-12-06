@@ -41,8 +41,9 @@ frontend:
   choices:
     - none
     - nextjs
+    - vite-react
   when: "{{ project_type == 'python' }}"
-  help: Add a web frontend? (nextjs adds a Next.js app in frontend/)
+  help: Add a web frontend? (nextjs adds a Next.js app in frontend/; vite-react adds a Vite React SPA there that fastapi serves)
   validator: "{% if frontend != 'none' and project_type != 'python' %}frontend needs project_type python{% endif %}"
 
 use_beads:
@@ -56,7 +57,7 @@ auto_update:
   help: Let Renovate open a PR with copier update when this template has a new release?
 
 _message_after_copy: |
-  {% if frontend == 'nextjs' %}
+  {% if frontend != 'none' %}
   Generate the frontend lockfile and commit it before pushing; CI runs npm ci:
     cd frontend && npm install
   {% endif %}

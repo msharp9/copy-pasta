@@ -23,7 +23,7 @@ updates:
     cooldown:
       default-days: 7
 {% endif %}
-{% if frontend == 'nextjs' %}
+{% if frontend != 'none' %}
   - package-ecosystem: "npm"
     directory: "/frontend"
     schedule:
@@ -31,8 +31,13 @@ updates:
     cooldown:
       default-days: 7
     groups:
+{%     if frontend == 'nextjs' %}
       next:
         patterns: ["next", "eslint-config-next"]
+{%     else %}
+      vite:
+        patterns: ["vite", "@vitejs/plugin-react"]
+{%     endif %}
       react:
         patterns: ["react", "react-dom", "@types/react", "@types/react-dom"]
     ignore:

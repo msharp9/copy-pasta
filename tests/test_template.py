@@ -20,23 +20,40 @@ COMMON_FILES = [
 GO_GITIGNORE = ["/bin/", "coverage.out", "*.test", ".DS_Store"]
 PYTHON_FILES = ["src/main.py", "pyproject.toml", "tests/test_main.py"]
 FASTAPI_FILES = ["src/api.py", "tests/test_api.py"]
-NEXTJS_FILES = [
+SHARED_FRONTEND_FILES = [
     "frontend/.nvmrc",
+    "frontend/.prettierignore",
+    "frontend/.prettierrc.json",
+    "frontend/components.json",
+    "frontend/e2e/home.spec.ts",
+    "frontend/lib/site.ts",
+    "frontend/lib/utils.ts",
+    "frontend/package.json",
+    "frontend/playwright.config.ts",
+    "frontend/test/setup.ts",
+    "frontend/tsconfig.json",
+    "frontend/vitest.config.ts",
+]
+NEXTJS_FILES = [
     "frontend/AGENTS.md",
     "frontend/app/globals.css",
     "frontend/app/layout.tsx",
     "frontend/app/page.test.tsx",
     "frontend/app/page.tsx",
-    "frontend/components.json",
-    "frontend/e2e/home.spec.ts",
     "frontend/eslint.config.mjs",
-    "frontend/lib/site.ts",
-    "frontend/lib/utils.ts",
-    "frontend/package.json",
-    "frontend/playwright.config.ts",
-    "frontend/tsconfig.json",
-    "frontend/vitest.config.ts",
+    "frontend/next.config.ts",
+    "frontend/postcss.config.mjs",
 ]
+VITE_REACT_FILES = [
+    "frontend/eslint.config.js",
+    "frontend/index.html",
+    "frontend/src/App.test.tsx",
+    "frontend/src/App.tsx",
+    "frontend/src/globals.css",
+    "frontend/src/main.tsx",
+    "frontend/vite.config.ts",
+]
+FRONTEND_FILES = {"none": [], "nextjs": NEXTJS_FILES, "vite-react": VITE_REACT_FILES}
 
 
 def read(result, path):
@@ -216,26 +233,29 @@ def test_update_delivers_template_changes(tmp_path):
     assert "New convention" in (dst / "AGENTS.md").read_text()
 
 
-@pytest.mark.parametrize(
-    ("backend", "frontend"),
-    [("none", "none"), ("fastapi", "none"), ("none", "nextjs"), ("fastapi", "nextjs")],
-)
+@pytest.mark.parametrize("backend", ["none", "fastapi"])
+@pytest.mark.parametrize("frontend", ["none", "nextjs", "vite-react"])
 def test_backend_and_frontend_combinations(copie, backend, frontend):
     result = copie.copy(extra_answers={"backend": backend, "frontend": frontend})
+    has_frontend = frontend != "none"
 
     assert result.exit_code == 0
     for path in FASTAPI_FILES:
         assert (result.project_dir / path).exists() == (backend == "fastapi"), path
-    for path in NEXTJS_FILES:
-        assert (result.project_dir / path).exists() == (frontend == "nextjs"), path
+    for path in SHARED_FRONTEND_FILES:
+        assert (result.project_dir / path).exists() == has_frontend, path
+    for choice, paths in FRONTEND_FILES.items():
+        for path in paths:
+            assert (result.project_dir / path).exists() == (frontend == choice), path
     assert ("fastapi" in read(result, "pyproject.toml")) == (backend == "fastapi")
-    assert ("frontend:" in read(result, ".github/workflows/ci.yml")) == (frontend == "nextjs")
-    assert ('"npm"' in read(result, ".github/dependabot.yml")) == (frontend == "nextjs")
+    assert ("frontend:" in read(result, ".github/workflows/ci.yml")) == has_frontend
+    assert ('"npm"' in read(result, ".github/dependabot.yml")) == has_frontend
     assert ('"eslint-config-next"' in read(result, ".github/dependabot.yml")) == (frontend == "nextjs")
-    assert ("/frontend/node_modules/" in read(result, ".gitignore")) == (frontend == "nextjs")
+    assert ('"@vitejs/plugin-react"' in read(result, ".github/dependabot.yml")) == (frontend == "vite-react")
+    assert ("/frontend/node_modules/" in read(result, ".gitignore")) == has_frontend
     for doc in ["AGENTS.md", "README.md"]:
         assert ("fastapi dev src/api.py" in read(result, doc)) == (backend == "fastapi")
-        assert ("npm run dev" in read(result, doc)) == (frontend == "nextjs")
+        assert ("npm run dev" in read(result, doc)) == has_frontend
     assert not (result.project_dir / "frontend" / "package-lock.json").exists()
 
 
@@ -249,9 +269,10 @@ def test_fastapi_app_title_survives_any_name(copie):
     compile(read(result, "src/api.py"), "api.py", "exec")
 
 
-def test_python_ignores_do_not_hide_frontend_dirs(copie):
-    project = copie.copy(extra_answers={"backend": "fastapi", "frontend": "nextjs"}).project_dir
-    paths = [f"frontend/app/{name}/x" for name in ["build", "dist", "lib", "downloads", "var", "parts", "env"]]
+@pytest.mark.parametrize(("frontend", "app_dir"), [("nextjs", "app"), ("vite-react", "src")])
+def test_python_ignores_do_not_hide_frontend_dirs(copie, frontend, app_dir):
+    project = copie.copy(extra_answers={"backend": "fastapi", "frontend": frontend}).project_dir
+    paths = [f"frontend/{app_dir}/{name}/x" for name in ["build", "dist", "lib", "downloads", "var", "parts", "env"]]
     paths.append("frontend/lib/utils.ts")
 
     subprocess.run(["git", "init", "-q"], cwd=project, check=True)
@@ -268,8 +289,66 @@ def test_python_build_output_is_still_ignored(copie):
         subprocess.run(["git", "check-ignore", "-q", path], cwd=project, check=True)
 
 
+def test_vite_react_shares_the_nextjs_tooling(copie):
+    nextjs = copie.copy(extra_answers={"frontend": "nextjs"})
+    vite = copie.copy(extra_answers={"frontend": "vite-react"})
+
+    for path in [
+        "frontend/.prettierrc.json",
+        "frontend/lib/utils.ts",
+        "frontend/test/setup.ts",
+        "frontend/vitest.config.ts",
+    ]:
+        assert read(vite, path) == read(nextjs, path), path
+    assert read(vite, "frontend/src/globals.css") == read(nextjs, "frontend/app/globals.css")
+    assert read(vite, ".github/workflows/ci.yml") == read(nextjs, ".github/workflows/ci.yml")
+    assert read(vite, "frontend/.nvmrc") == read(nextjs, "frontend/.nvmrc")
+    nextjs_scripts = json.loads(read(nextjs, "frontend/package.json"))["scripts"]
+    vite_scripts = json.loads(read(vite, "frontend/package.json"))["scripts"]
+    for script in ["lint", "typecheck", "format:check", "test", "build", "test:e2e"]:
+        assert script in vite_scripts and script in nextjs_scripts
+
+
+def test_vite_react_files(copie):
+    result = copie.copy(extra_answers={"name": 'My "quoted" <app>', "backend": "fastapi", "frontend": "vite-react"})
+
+    components = json.loads(read(result, "frontend/components.json"))
+    assert components["rsc"] is False
+    assert components["tailwind"]["css"] == "src/globals.css"
+    assert "<title>My &#34;quoted&#34; &lt;app&gt;</title>" in read(result, "frontend/index.html")
+    assert "npm run preview" in read(result, "frontend/playwright.config.ts")
+    assert "dist/" in read(result, "frontend/.prettierignore").splitlines()
+    assert ".next/" not in read(result, "frontend/.prettierignore")
+    gitignore = read(result, ".gitignore").splitlines()
+    assert "/frontend/dist/" in gitignore
+    assert "/frontend/.next/" not in gitignore
+    assert "SPAStaticFiles" in read(result, "src/api.py")
+    compile(read(result, "src/api.py"), "api.py", "exec")
+    compile(read(result, "tests/test_api.py"), "test_api.py", "exec")
+
+
+def test_nextjs_keeps_its_own_settings(copie):
+    result = copie.copy(extra_answers={"backend": "fastapi", "frontend": "nextjs"})
+
+    components = json.loads(read(result, "frontend/components.json"))
+    assert components["rsc"] is True
+    assert components["tailwind"]["css"] == "app/globals.css"
+    assert "npm run start" in read(result, "frontend/playwright.config.ts")
+    assert "/frontend/.next/" in read(result, ".gitignore").splitlines()
+    assert "StaticFiles" not in read(result, "src/api.py")
+
+
+def test_vite_react_without_backend_is_a_static_site(copie):
+    result = copie.copy(extra_answers={"frontend": "vite-react"})
+
+    assert result.exit_code == 0
+    assert not (result.project_dir / "src" / "api.py").exists()
+    assert "static host" in read(result, "AGENTS.md")
+    assert "static site" in read(result, "README.md")
+
+
 @pytest.mark.parametrize("project_type", ["go", "generic"])
-@pytest.mark.parametrize("answer", [{"backend": "fastapi"}, {"frontend": "nextjs"}])
+@pytest.mark.parametrize("answer", [{"backend": "fastapi"}, {"frontend": "nextjs"}, {"frontend": "vite-react"}])
 def test_backend_and_frontend_need_python(tmp_path, project_type, answer):
     with pytest.raises(ValueError, match="needs project_type python"):
         run_copy(

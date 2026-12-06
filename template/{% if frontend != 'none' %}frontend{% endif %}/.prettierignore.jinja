@@ -1,0 +1,14 @@
+{% if frontend == 'nextjs' %}
+.next/
+out/
+build/
+{% else %}
+dist/
+{% endif %}
+node_modules/
+{% if frontend == 'nextjs' %}
+next-env.d.ts
+{% endif %}
+package-lock.json
+playwright-report/
+test-results/

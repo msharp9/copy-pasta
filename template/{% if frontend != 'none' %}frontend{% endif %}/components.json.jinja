@@ -1,11 +1,11 @@
 {
   "$schema": "https://ui.shadcn.com/schema.json",
   "style": "base-nova",
-  "rsc": true,
+  "rsc": {{ (frontend == 'nextjs') | tojson }},
   "tsx": true,
   "tailwind": {
     "config": "",
-    "css": "app/globals.css",
+    "css": "{{ 'app' if frontend == 'nextjs' else 'src' }}/globals.css",
     "baseColor": "neutral",
     "cssVariables": true,
     "prefix": ""
