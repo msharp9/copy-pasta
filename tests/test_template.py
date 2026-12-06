@@ -470,7 +470,8 @@ def test_dockerfile_pins_every_image_by_digest_and_runs_as_non_root(copie):
     assert len(images) == 3
     for image in images:
         assert re.search(r"@sha256:[0-9a-f]{64}$", image), f"{image} is not pinned by digest"
-    assert "uv sync --no-dev" in dockerfile
+    assert "uv sync --frozen --no-dev" in dockerfile
+    assert "COPY pyproject.toml uv.lock ./" in dockerfile
     assert "\nUSER app\n" in dockerfile
     assert "#" not in dockerfile
 
@@ -484,3 +485,11 @@ def test_dockerfile_question_is_python_only(copie, project_type):
     for path in ["Dockerfile", ".dockerignore"]:
         assert not (result.project_dir / path).exists()
     assert "docker" not in read(result, ".github/dependabot.yml")
+
+
+def test_dockerfile_docs_tell_the_user_to_lock(copie):
+    result = copie.copy(extra_answers={"dockerfile": True})
+
+    assert "uv lock" in read(result, "README.md")
+    assert "uv.lock" not in read(result, ".gitignore")
+    assert "uv lock" not in read(copie.copy(), "README.md")

@@ -82,6 +82,17 @@ uv run fastapi run src/api.py
 {%     endif %}
 
 {% endif %}
+{% if project_type == 'python' and dockerfile %}
+## Docker
+
+Run `uv lock` and commit `uv.lock` before the first build; the image installs from the lock and fails without it.
+
+```bash
+docker build -t {{ name }} .
+docker run --rm {{ name }}
+```
+
+{% endif %}
 ## Contributing
 
 ### Setup Git Hooks (Optional)
