@@ -49,13 +49,7 @@ frontend:
 python_version:
   type: str
   default: "3.14"
-  choices:
-    - "3.11"
-    - "3.12"
-    - "3.13"
-    - "3.14"
-  when: "{{ project_type == 'python' }}"
-  help: Which Python version does the project target?
+  when: false
 
 use_beads:
   type: bool

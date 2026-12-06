@@ -368,30 +368,15 @@ def test_backend_and_frontend_not_recorded_for_other_types(copie, project_type):
     assert "frontend" not in answers
 
 
-def test_python_version_defaults_to_current_stable(copie):
+def test_python_version_is_the_template_s_current_stable(copie):
     result = copie.copy()
 
-    assert result.answers["python_version"] == "3.14"
+    assert "python_version" not in result.answers
     assert read(result, ".python-version") == "3.14\n"
     pyproject = read(result, "pyproject.toml")
     assert 'requires-python = ">=3.14"' in pyproject
     assert 'target-version = "py314"' in pyproject
     assert 'python-version: "3.14"' in read(result, ".github/workflows/ci.yml")
-
-
-@pytest.mark.parametrize("version", ["3.11", "3.12", "3.13", "3.14"])
-def test_python_version_drives_every_config(copie, version):
-    result = copie.copy(extra_answers={"python_version": version})
-    pyproject = read(result, "pyproject.toml")
-
-    assert read(result, ".python-version") == f"{version}\n"
-    assert f'requires-python = ">={version}"' in pyproject
-    assert f'target-version = "py{version.replace(".", "")}"' in pyproject
-    assert f'python-version: "{version}"' in read(result, ".github/workflows/ci.yml")
-
-
-def test_rejects_unsupported_python_version(copie):
-    assert copie.copy(extra_answers={"python_version": "3.9"}).exit_code != 0
 
 
 @pytest.mark.parametrize("project_type", ["go", "generic"])
