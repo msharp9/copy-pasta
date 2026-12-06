@@ -61,6 +61,12 @@ auto_update:
   default: false
   help: Let Renovate open a PR with copier update when this template has a new release?
 
+dockerfile:
+  type: bool
+  default: false
+  when: "{{ project_type == 'python' }}"
+  help: Add a multi-stage Dockerfile (uv, digest-pinned base images, non-root user) and a .dockerignore?
+
 _message_after_copy: |
   {% if frontend != 'none' %}
   Generate the frontend lockfile and commit it before pushing; CI runs npm ci:
@@ -69,6 +75,9 @@ _message_after_copy: |
   {% if auto_update %}
   Template updates arrive as Renovate PRs once the Renovate GitHub App can see this repo:
   https://github.com/apps/renovate
+  {% endif %}
+  {% if project_type == 'python' and dockerfile %}
+  Run `uv lock` and commit uv.lock before `docker build`; the Dockerfile installs from the lock and fails without it.
   {% endif %}
 
 _message_after_update: |

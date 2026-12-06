@@ -1,4 +1,5 @@
 import json
+import re
 import shutil
 import subprocess
 import tomllib
@@ -449,3 +450,46 @@ def test_python_project_passes_its_own_lint(copie, answers):
             timeout=300,
         )
         assert run.returncode == 0, run.stdout + run.stderr
+
+
+def test_dockerfile_only_when_opted_in(copie):
+    default = copie.copy()
+    opted_in = copie.copy(extra_answers={"dockerfile": True})
+
+    for path in ["Dockerfile", ".dockerignore"]:
+        assert not (default.project_dir / path).exists()
+        assert (opted_in.project_dir / path).exists()
+    assert "docker" not in read(default, ".github/dependabot.yml")
+    assert 'package-ecosystem: "docker"' in read(opted_in, ".github/dependabot.yml")
+
+
+def test_dockerfile_pins_every_image_by_digest_and_runs_as_non_root(copie):
+    dockerfile = read(copie.copy(extra_answers={"dockerfile": True}), "Dockerfile")
+    images = [line.split()[1] for line in dockerfile.splitlines() if line.startswith("FROM ")]
+
+    assert len(images) == 3
+    for image in images:
+        assert re.search(r"@sha256:[0-9a-f]{64}$", image), f"{image} is not pinned by digest"
+    assert "uv sync --frozen --no-dev" in dockerfile
+    assert "COPY pyproject.toml uv.lock ./" in dockerfile
+    assert "\nUSER app\n" in dockerfile
+    assert "#" not in dockerfile
+
+
+@pytest.mark.parametrize("project_type", ["go", "generic"])
+def test_dockerfile_question_is_python_only(copie, project_type):
+    result = copie.copy(extra_answers={"project_type": project_type, "dockerfile": True})
+
+    assert result.exit_code == 0
+    assert "dockerfile" not in result.answers
+    for path in ["Dockerfile", ".dockerignore"]:
+        assert not (result.project_dir / path).exists()
+    assert "docker" not in read(result, ".github/dependabot.yml")
+
+
+def test_dockerfile_docs_tell_the_user_to_lock(copie):
+    result = copie.copy(extra_answers={"dockerfile": True})
+
+    assert "uv lock" in read(result, "README.md")
+    assert "uv.lock" not in read(result, ".gitignore")
+    assert "uv lock" not in read(copie.copy(), "README.md")

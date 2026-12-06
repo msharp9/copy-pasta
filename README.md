@@ -71,6 +71,13 @@ by default, for projects that should manage their own updates.
 - To opt in an older project, set `_src_path` in `.copier-answers.yml` to the full URL, then run
   `uvx copier update --data auto_update=true`.
 
+### Docker
+
+For a python project, answer yes to `dockerfile` and the project gets a multi-stage `Dockerfile` that
+installs dependencies with uv and runs the entry point as a non-root user, plus a `.dockerignore`. Every
+base image is pinned by digest and the dependencies are pinned by `uv.lock` (the build uses `uv sync --frozen`,
+so run `uv lock` and commit the lock first). Dependabot's `docker` ecosystem is enabled so the digests get
+bumped. It's off by default.
 
 ## Development
 
