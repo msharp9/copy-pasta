@@ -1,24 +1,14 @@
 {% if frontend == 'vite-react' %}
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException
-from starlette.responses import Response
-from starlette.types import Scope
+from starlette.responses import FileResponse, Response
 
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
-
-
-class SPAStaticFiles(StaticFiles):
-    async def get_response(self, path: str, scope: Scope) -> Response:
-        try:
-            return await super().get_response(path, scope)
-        except HTTPException as error:
-            if error.status_code != 404:
-                raise
-            return await super().get_response("index.html", scope)
-
+NO_FALLBACK_PREFIXES = {"api", "assets"}
 
 {% else %}
 from fastapi import FastAPI
@@ -33,10 +23,32 @@ def health() -> dict[str, str]:
 {% if frontend == 'vite-react' %}
 
 
-def mount_frontend(app: FastAPI, dist: Path) -> None:
-    if dist.is_dir():
-        app.mount("/", SPAStaticFiles(directory=dist, html=True), name="frontend")
+def is_unrouted_page_request(request: Request, error: HTTPException) -> bool:
+    top_level = request.url.path.removeprefix("/").split("/", 1)[0]
+    return (
+        error.status_code == 404
+        and "endpoint" not in request.scope
+        and request.method in {"GET", "HEAD"}
+        and top_level not in NO_FALLBACK_PREFIXES
+    )
 
 
-mount_frontend(app, FRONTEND_DIST)
+def serve_frontend(app: FastAPI, dist: Path) -> None:
+    if not dist.is_dir():
+        return
+    root = dist.resolve()
+    app.mount("/assets", StaticFiles(directory=root / "assets", check_dir=False), name="assets")
+
+    async def frontend_fallback(request: Request, error: HTTPException) -> Response:
+        if not is_unrouted_page_request(request, error):
+            return await http_exception_handler(request, error)
+        file = (root / request.url.path.removeprefix("/")).resolve()
+        if file.is_file() and file.is_relative_to(root):
+            return FileResponse(file)
+        return FileResponse(root / "index.html")
+
+    app.add_exception_handler(HTTPException, frontend_fallback)
+
+
+serve_frontend(app, FRONTEND_DIST)
 {% endif %}

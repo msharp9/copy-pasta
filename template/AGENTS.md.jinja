@@ -72,9 +72,11 @@ npx shadcn add <name>    # add a shadcn/ui component
 ```
 {%         if backend == 'fastapi' %}
 
-In production the FastAPI app serves `frontend/dist` at `/`, so build the frontend before starting the
-backend. Keep API routes under `/api`: the dev server proxies `/api` and `/health` to :8000, and any
-other path that isn't a built file falls back to `index.html` for client-side routing.
+In production the FastAPI app serves `frontend/dist`, so build the frontend before starting the backend.
+Keep API routes under `/api`: the dev server proxies `/api` and `/health` to :8000. A GET or HEAD that
+matches no route and isn't under `/api` or `/assets` gets the built file at that path, or `index.html`
+for client-side routing; anything else keeps its 404. Registering your own `HTTPException` handler
+replaces this fallback.
 {%         else %}
 
 The build in `frontend/dist` is static: serve it from any static host.

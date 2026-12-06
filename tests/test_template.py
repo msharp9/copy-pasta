@@ -322,7 +322,7 @@ def test_vite_react_files(copie):
     gitignore = read(result, ".gitignore").splitlines()
     assert "/frontend/dist/" in gitignore
     assert "/frontend/.next/" not in gitignore
-    assert "SPAStaticFiles" in read(result, "src/api.py")
+    assert "serve_frontend(app, FRONTEND_DIST)" in read(result, "src/api.py")
     compile(read(result, "src/api.py"), "api.py", "exec")
     compile(read(result, "tests/test_api.py"), "test_api.py", "exec")
 
