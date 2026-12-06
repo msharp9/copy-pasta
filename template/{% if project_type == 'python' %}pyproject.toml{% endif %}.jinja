@@ -21,6 +21,9 @@ dev = [
 target-version = "py{{ python_version | replace('.', '') }}"
 line-length = 120
 
+[tool.ruff.lint]
+extend-select = ["I", "UP", "B", "SIM"]
+
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 minversion = "6.0"
