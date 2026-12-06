@@ -61,6 +61,12 @@ auto_update:
   default: false
   help: Let Renovate open a PR with copier update when this template has a new release?
 
+dockerfile:
+  type: bool
+  default: false
+  when: "{{ project_type == 'python' }}"
+  help: Add a multi-stage Dockerfile (uv, digest-pinned base images, non-root user) and a .dockerignore?
+
 _message_after_copy: |
   {% if frontend != 'none' %}
   Generate the frontend lockfile and commit it before pushing; CI runs npm ci:
