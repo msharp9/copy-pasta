@@ -404,9 +404,10 @@ def test_python_project_passes_its_own_lint(copie, answers):
     assert 'extend-select = ["I", "UP", "B", "SIM"]' in lint
     for command in (["check"], ["format", "--check"]):
         run = subprocess.run(
-            ["uv", "run", "--no-project", "--with", "ruff", "ruff", *command, "."],
+            ["uv", "run", "--project", ".", "--only-group", "dev", "ruff", *command, "."],
             cwd=result.project_dir,
             capture_output=True,
             text=True,
+            timeout=300,
         )
         assert run.returncode == 0, run.stdout + run.stderr
