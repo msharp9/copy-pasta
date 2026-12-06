@@ -5,6 +5,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+import yaml
 from copier import run_copy, run_update
 
 COMMON_FILES = [
@@ -132,6 +133,25 @@ def test_prek_config(copie, project_type):
     assert ("ruff" in hook_ids) == (project_type == "python")
     assert "pre-commit" not in read(result, "AGENTS.md").replace("pre-commit hook", "")
     assert "pre-commit" not in read(result, "README.md")
+
+
+def test_prek_skips_beads_only_when_used(copie):
+    with_beads = tomllib.loads(read(copie.copy(extra_answers={"use_beads": True}), "prek.toml"))
+    without = tomllib.loads(read(copie.copy(), "prek.toml"))
+
+    assert with_beads["exclude"] == "^\\.beads/"
+    assert "exclude" not in without
+
+
+@pytest.mark.parametrize("project_type", ["python", "go", "generic"])
+def test_ci_scans_full_history_for_secrets(copie, project_type):
+    ci = yaml.safe_load(read(copie.copy(extra_answers={"project_type": project_type}), ".github/workflows/ci.yml"))
+    steps = ci["jobs"]["secrets"]["steps"]
+
+    assert steps[0]["with"]["fetch-depth"] == 0
+    scan = steps[1]["run"]
+    assert "ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:" in scan
+    assert " git /repo " in scan
 
 
 def test_ci_pins_actions_by_sha(copie):

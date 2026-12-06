@@ -71,6 +71,11 @@ _message_after_copy: |
   https://github.com/apps/renovate
   {% endif %}
 
+_message_after_update: |
+  If this update replaced .pre-commit-config.yml with prek.toml, move any hooks you added there into
+  prek.toml, then reinstall the git hooks:
+    uvx prek install --overwrite
+
 _skip_if_exists:
   - README.md
   - tests

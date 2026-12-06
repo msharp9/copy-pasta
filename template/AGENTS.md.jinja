@@ -24,7 +24,8 @@
 - **Test coverage stays at 95% or above.**
 {% endif %}
 - **Everything is linted and formatted.** The hooks in `prek.toml` are the source of
-  truth: run `uvx prek run --all-files`; CI runs the same hooks.
+  truth: run `uvx prek run --all-files`; CI runs the same hooks, and also scans the whole git
+  history with gitleaks, since the commit hook only sees staged changes.
 - **Every PR gets an independent review** before merge, with the `review-pr` skill from
   [msharp9/sharp-skills](https://github.com/msharp9/sharp-skills).
 {% if project_type == 'python' %}
