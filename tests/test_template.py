@@ -405,6 +405,7 @@ def test_python_project_passes_its_own_lint(copie, answers):
     for command in (["check"], ["format", "--check"]):
         run = subprocess.run(
             ["uv", "run", "--project", ".", "--only-group", "dev", "ruff", *command, "."],
+            check=False,
             cwd=result.project_dir,
             capture_output=True,
             text=True,
