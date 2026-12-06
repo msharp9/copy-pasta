@@ -21,6 +21,7 @@ GO_GITIGNORE = ["/bin/", "coverage.out", "*.test", ".DS_Store"]
 PYTHON_FILES = ["src/main.py", "pyproject.toml", "tests/test_main.py"]
 FASTAPI_FILES = ["src/api.py", "tests/test_api.py"]
 NEXTJS_FILES = [
+    "frontend/.nvmrc",
     "frontend/AGENTS.md",
     "frontend/app/globals.css",
     "frontend/app/layout.tsx",
@@ -230,6 +231,7 @@ def test_backend_and_frontend_combinations(copie, backend, frontend):
     assert ("fastapi" in read(result, "pyproject.toml")) == (backend == "fastapi")
     assert ("frontend:" in read(result, ".github/workflows/ci.yml")) == (frontend == "nextjs")
     assert ('"npm"' in read(result, ".github/dependabot.yml")) == (frontend == "nextjs")
+    assert ('"eslint-config-next"' in read(result, ".github/dependabot.yml")) == (frontend == "nextjs")
     assert ("/frontend/node_modules/" in read(result, ".gitignore")) == (frontend == "nextjs")
     for doc in ["AGENTS.md", "README.md"]:
         assert ("fastapi dev src/api.py" in read(result, doc)) == (backend == "fastapi")
@@ -247,13 +249,23 @@ def test_fastapi_app_title_survives_any_name(copie):
     compile(read(result, "src/api.py"), "api.py", "exec")
 
 
-def test_frontend_lib_is_not_gitignored(copie):
-    result = copie.copy(extra_answers={"frontend": "nextjs"})
-    project = result.project_dir
+def test_python_ignores_do_not_hide_frontend_dirs(copie):
+    project = copie.copy(extra_answers={"backend": "fastapi", "frontend": "nextjs"}).project_dir
+    paths = [f"frontend/app/{name}/x" for name in ["build", "dist", "lib", "downloads", "var", "parts", "env"]]
+    paths.append("frontend/lib/utils.ts")
 
     subprocess.run(["git", "init", "-q"], cwd=project, check=True)
-    ignored = subprocess.run(["git", "check-ignore", "-q", "frontend/lib/utils.ts"], cwd=project, check=False)
+    ignored = subprocess.run(["git", "check-ignore", *paths], cwd=project, capture_output=True, text=True, check=False)
+    assert ignored.stdout == ""
     assert ignored.returncode == 1
+
+
+def test_python_build_output_is_still_ignored(copie):
+    project = copie.copy().project_dir
+
+    subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+    for path in ["build/x", "dist/x", ".venv/x", "src/__pycache__/x.pyc"]:
+        subprocess.run(["git", "check-ignore", "-q", path], cwd=project, check=True)
 
 
 @pytest.mark.parametrize("project_type", ["go", "generic"])
