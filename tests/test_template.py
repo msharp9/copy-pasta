@@ -493,3 +493,24 @@ def test_dockerfile_docs_tell_the_user_to_lock(copie):
     assert "uv lock" in read(result, "README.md")
     assert "uv.lock" not in read(result, ".gitignore")
     assert "uv lock" not in read(copie.copy(), "README.md")
+
+
+@pytest.mark.parametrize(
+    ("answers", "expected", "absent"),
+    [
+        ({"project_type": "python"}, "Docstrings are documentation", "TSDoc"),
+        (
+            {"project_type": "python", "frontend": "nextjs"},
+            "document exported components and functions with TSDoc",
+            "rustdoc",
+        ),
+        ({"project_type": "go"}, "Doc comments are documentation", "Sphinx"),
+        ({"project_type": "generic"}, "API docs in the language's own format", "Sphinx"),
+    ],
+)
+def test_agents_md_treats_api_docs_as_documentation(copie, answers, expected, absent):
+    agents = read(copie.copy(extra_answers=answers), "AGENTS.md")
+
+    assert expected in agents
+    assert absent not in agents
+    assert "No comments in code" in agents
