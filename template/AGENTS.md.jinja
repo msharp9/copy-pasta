@@ -13,6 +13,24 @@
   it or anywhere else.
 - **No comments in code.** Names and structure carry the meaning. A comment is only for something the
   code can't say, such as a workaround for an upstream bug, and has to justify itself.
+{% if project_type == 'python' %}
+- **Docstrings are documentation, not comments.** Give public modules, classes and functions
+  docstrings that Sphinx autodoc can render (reStructuredText fields such as `:param:` and
+  `:returns:`), with examples written as doctests (`>>>`) so `pytest --doctest-modules` can check
+  them. Keep them accurate: they're part of the code.
+{%     if frontend != 'none' %}
+  In `frontend/`, the same goes for TSDoc on exported components and functions.
+{%     endif %}
+{% elif project_type == 'go' %}
+- **Doc comments are documentation, not comments.** Give every exported identifier a doc comment
+  that starts with its name, for `go doc` and pkg.go.dev. Show usage in `Example` functions in
+  `_test.go` files: `go test` runs them and checks their `// Output:`. Keep them accurate: they're
+  part of the code.
+{% else %}
+- **API docs in the language's own format are documentation, not comments**: docstrings, JSDoc or
+  TSDoc, rustdoc, Javadoc and the like. Write them so the language's doc tools can render them, and
+  test their examples where the tooling allows. Keep them accurate: they're part of the code.
+{% endif %}
 - **Keep notes in {{ 'beads' if use_beads else 'the issue tracker' }}, not docs.** Docs are for users:
   short and succinct.
 - **Record decisions that are expensive to reverse as ADRs** in `docs/decisions/` with the `write-adr`
