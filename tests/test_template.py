@@ -499,7 +499,11 @@ def test_dockerfile_docs_tell_the_user_to_lock(copie):
     ("answers", "expected", "absent"),
     [
         ({"project_type": "python"}, "Docstrings are documentation", "TSDoc"),
-        ({"project_type": "python", "frontend": "nextjs"}, "document exported components and functions with TSDoc", "rustdoc"),
+        (
+            {"project_type": "python", "frontend": "nextjs"},
+            "document exported components and functions with TSDoc",
+            "rustdoc",
+        ),
         ({"project_type": "go"}, "Doc comments are documentation", "Sphinx"),
         ({"project_type": "generic"}, "API docs in the language's own format", "Sphinx"),
     ],
