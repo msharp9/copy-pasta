@@ -63,6 +63,10 @@ Starter code and its tests are generated once: `src/main.py` and `tests/test_mai
 `pyproject.toml`, `package.json` and the lint, test and build configs keeps updating. `copier recopy`
 regenerates the whole project, starter code included.
 
+Starter code only arrives with the first copy. If you turn on `backend` or `frontend` later with
+`copier update --data`, the config and CI arrive but the starter code doesn't, so the new CI job fails
+until you write that code. Copy it from a fresh `uvx copier copy` into a scratch folder.
+
 Answer yes to `auto_update` and the project gets a `renovate.json` that enables only Renovate's
 [copier manager](https://docs.renovatebot.com/modules/manager/copier/): when this template has a new
 release, the [Renovate GitHub App](https://github.com/apps/renovate) runs `copier update` and opens a
@@ -86,6 +90,13 @@ so run `uv lock` and commit the lock first). Dependabot's `docker` ecosystem is 
 bumped. It's off by default.
 
 ## Development
+
+### Starter code versus configuration
+
+`_exclude` in `copier.yml` skips starter code on `copier update`: `src/main.py`, `src/api.py`, their
+tests, and `frontend/app/**`, `frontend/src/**`, `frontend/lib/**`, `frontend/e2e/**` and
+`frontend/index.html`. Updates never reach files there, so put new configuration files outside those
+paths, and add a new starter file to `_exclude` when you add it.
 
 ### Test your changes
 
