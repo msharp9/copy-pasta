@@ -57,9 +57,11 @@ To update your project to get the latest updates from this template:
 uvx copier update
 ```
 
-The sample code in python projects (`src/main.py` and `tests/test_main.py`) is generated once.
-`copier update` never touches it, so replace or delete it freely. `copier recopy` regenerates
-the whole project, sample code included.
+Starter code and its tests are generated once: `src/main.py` and `tests/test_main.py`, the FastAPI
+`src/api.py` and `tests/test_api.py`, and the frontend's pages, components, `lib/` helpers and e2e test.
+`copier update` never touches them, so replace or delete them freely; configuration such as
+`pyproject.toml`, `package.json` and the lint, test and build configs keeps updating. `copier recopy`
+regenerates the whole project, starter code included.
 
 Answer yes to `auto_update` and the project gets a `renovate.json` that enables only Renovate's
 [copier manager](https://docs.renovatebot.com/modules/manager/copier/): when this template has a new

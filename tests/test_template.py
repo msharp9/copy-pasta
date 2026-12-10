@@ -293,19 +293,61 @@ def without_update_excludes(copier_yml):
     return "\n".join(kept) + "\n"
 
 
-def test_update_leaves_sample_code_alone(tmp_path):
-    released = (Path(__file__).parent.parent / "copier.yml").read_text()
-    src, dst = generated_project(tmp_path, {"project_type": "python"}, v1_copier_yml=without_update_excludes)
-    (dst / "tests" / "test_main.py").unlink()
-    (dst / "src" / "main.py").write_text("def run():\n    return 1\n")
-    commit_all("replace the sample code", cwd=dst)
+STARTER_CODE = {
+    "python": ["src/main.py", "tests/test_main.py"],
+    "fastapi": ["src/api.py", "tests/test_api.py"],
+    "frontend": ["frontend/e2e/home.spec.ts", "frontend/lib/site.ts", "frontend/lib/utils.ts"],
+    "nextjs": [
+        "frontend/app/layout.tsx",
+        "frontend/app/page.tsx",
+        "frontend/app/page.test.tsx",
+        "frontend/app/globals.css",
+    ],
+    "vite-react": [
+        "frontend/index.html",
+        "frontend/src/App.tsx",
+        "frontend/src/App.test.tsx",
+        "frontend/src/main.tsx",
+        "frontend/src/globals.css",
+    ],
+}
 
+
+@pytest.mark.parametrize(
+    ("data", "groups"),
+    [
+        ({"project_type": "python"}, ["python"]),
+        (
+            {"project_type": "python", "backend": "fastapi", "frontend": "nextjs"},
+            ["python", "fastapi", "frontend", "nextjs"],
+        ),
+        ({"project_type": "python", "frontend": "vite-react"}, ["python", "frontend", "vite-react"]),
+    ],
+)
+def test_update_leaves_starter_code_alone(tmp_path, data, groups):
+    released = (Path(__file__).parent.parent / "copier.yml").read_text()
+    src, dst = generated_project(tmp_path, data, v1_copier_yml=without_update_excludes)
+    starters = [path for group in groups for path in STARTER_CODE[group]]
+    deleted, rewritten = starters[::2], starters[1::2]
+    for path in deleted:
+        (dst / path).unlink()
+    for path in rewritten:
+        (dst / path).write_text("mine\n")
+    commit_all("replace the starter code", cwd=dst)
+
+    if "frontend" in groups:
+        nvmrc = next(src.glob("template/*frontend*/.nvmrc"))
+        nvmrc.write_text("99\n")
     release_template_change(src, copier_yml=released)
     run_update(dst, defaults=True, overwrite=True)
 
     assert "New convention" in (dst / "AGENTS.md").read_text()
-    assert not (dst / "tests" / "test_main.py").exists()
-    assert (dst / "src" / "main.py").read_text() == "def run():\n    return 1\n"
+    for path in deleted:
+        assert not (dst / path).exists(), path
+    for path in rewritten:
+        assert (dst / path).read_text() == "mine\n", path
+    if "frontend" in groups:
+        assert (dst / "frontend" / ".nvmrc").read_text() == "99\n"
 
 
 @pytest.mark.parametrize("backend", ["none", "fastapi"])

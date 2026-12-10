@@ -88,6 +88,13 @@ _message_after_update: |
 _exclude:
   - "{% if _copier_operation == 'update' %}src/main.py{% endif %}"
   - "{% if _copier_operation == 'update' %}tests/test_main.py{% endif %}"
+  - "{% if _copier_operation == 'update' %}src/api.py{% endif %}"
+  - "{% if _copier_operation == 'update' %}tests/test_api.py{% endif %}"
+  - "{% if _copier_operation == 'update' %}frontend/app/**{% endif %}"
+  - "{% if _copier_operation == 'update' %}frontend/src/**{% endif %}"
+  - "{% if _copier_operation == 'update' %}frontend/index.html{% endif %}"
+  - "{% if _copier_operation == 'update' %}frontend/e2e/**{% endif %}"
+  - "{% if _copier_operation == 'update' %}frontend/lib/**{% endif %}"
 
 _skip_if_exists:
   - README.md
