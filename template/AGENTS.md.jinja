@@ -10,7 +10,8 @@
 - **No comments in code.** Names and structure carry the meaning. A comment is only for something the
   code can't say, such as a workaround for an upstream bug, and has to justify itself.
 {% if project_type == 'python' %}
-- **Docstrings are documentation, not comments**: write them for Sphinx autodoc, with doctest examples.
+- **Docstrings are documentation, not comments**: write them for Sphinx autodoc, with doctest examples
+  (`uv run pytest --doctest-modules src`).
 {%     if frontend != 'none' %}
   In `frontend/`, document exported components and functions with TSDoc.
 {%     endif %}

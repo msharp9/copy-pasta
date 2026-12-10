@@ -457,6 +457,7 @@ def test_backend_and_frontend_combinations(copie, backend, frontend):
     assert ("/frontend/node_modules/" in read(result, ".gitignore")) == has_frontend
     assert ("fastapi dev src/api.py" in read(result, "README.md")) == (backend == "fastapi")
     assert ("npm run dev" in read(result, "README.md")) == has_frontend
+    assert ("npx shadcn add <name>" in read(result, "README.md")) == has_frontend
     assert ("API routes under `/api`" in read(result, "AGENTS.md")) == (
         frontend == "vite-react" and backend == "fastapi"
     )
@@ -697,3 +698,12 @@ def test_agents_md_holds_only_rules_not_the_readme(copie, answers):
     assert "```" not in agents
     assert "## Commands" not in agents
     assert len(agents.splitlines()) <= 25
+
+
+@pytest.mark.parametrize("project_type", ["python", "go", "generic"])
+def test_agents_md_leaves_coverage_to_ci(copie, project_type):
+    assert "coverage" not in read(copie.copy(extra_answers={"project_type": project_type}), "AGENTS.md")
+
+
+def test_agents_md_says_how_to_run_doctests(copie):
+    assert "uv run pytest --doctest-modules src" in read(copie.copy(), "AGENTS.md")
