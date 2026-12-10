@@ -21,7 +21,6 @@ export default defineConfig({
         "e2e/**",
         "test/**",
         "components/ui/**",
-        "lib/utils.ts",
         "app/layout.tsx",
         "src/main.tsx",
         ".next/**",
