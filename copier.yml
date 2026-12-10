@@ -1,5 +1,5 @@
 ---
-_min_copier_version: 9.3.1
+_min_copier_version: 9.10.3
 _subdirectory: template
 _envops:
   trim_blocks: true
@@ -84,6 +84,17 @@ _message_after_update: |
   If this update replaced .pre-commit-config.yml with prek.toml, move any hooks you added there into
   prek.toml, then reinstall the git hooks:
     uvx prek install --overwrite
+
+_exclude:
+  - "{% if _copier_operation == 'update' %}src/main.py{% endif %}"
+  - "{% if _copier_operation == 'update' %}tests/test_main.py{% endif %}"
+  - "{% if _copier_operation == 'update' %}src/api.py{% endif %}"
+  - "{% if _copier_operation == 'update' %}tests/test_api.py{% endif %}"
+  - "{% if _copier_operation == 'update' %}frontend/app/**{% endif %}"
+  - "{% if _copier_operation == 'update' %}frontend/src/**{% endif %}"
+  - "{% if _copier_operation == 'update' %}frontend/index.html{% endif %}"
+  - "{% if _copier_operation == 'update' %}frontend/e2e/**{% endif %}"
+  - "{% if _copier_operation == 'update' %}frontend/lib/**{% endif %}"
 
 _skip_if_exists:
   - README.md

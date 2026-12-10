@@ -245,30 +245,109 @@ def test_existing_readme_is_not_overwritten(copie, tmp_path):
     assert (target / "README.md").read_text() == "mine\n"
 
 
-def test_update_delivers_template_changes(tmp_path):
-    def git(*args, cwd):
-        subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+def git(*args, cwd):
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
 
+
+def commit_all(message, cwd):
+    git("add", "-A", cwd=cwd)
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", message, cwd=cwd)
+
+
+def generated_project(tmp_path, data, v1_copier_yml=None):
     src = tmp_path / "src"
     shutil.copytree(Path(__file__).parent.parent, src, ignore=shutil.ignore_patterns(".git", ".venv"))
+    released = (src / "copier.yml").read_text()
+    if v1_copier_yml:
+        (src / "copier.yml").write_text(v1_copier_yml(released))
     git("init", "-q", cwd=src)
-    git("add", "-A", cwd=src)
-    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "v1", cwd=src)
+    commit_all("v1", cwd=src)
     git("tag", "v1.0.0", cwd=src)
     dst = tmp_path / "dst"
-    run_copy(str(src), dst, data={"project_type": "go"}, defaults=True)
+    run_copy(str(src), dst, data=data, defaults=True)
     git("init", "-q", cwd=dst)
-    git("add", "-A", cwd=dst)
-    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "gen", cwd=dst)
+    commit_all("gen", cwd=dst)
+    return src, dst
 
+
+def release_template_change(src, copier_yml=None):
     agents = src / "template" / "AGENTS.md.jinja"
     agents.write_text(agents.read_text() + "\n- **New convention.**\n")
-    git("add", "-A", cwd=src)
-    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "v2", cwd=src)
+    if copier_yml:
+        (src / "copier.yml").write_text(copier_yml)
+    commit_all("v2", cwd=src)
     git("tag", "v2.0.0", cwd=src)
+
+
+def test_update_delivers_template_changes(tmp_path):
+    src, dst = generated_project(tmp_path, {"project_type": "go"})
+
+    release_template_change(src)
     run_update(dst, defaults=True, overwrite=True)
 
     assert "New convention" in (dst / "AGENTS.md").read_text()
+
+
+def without_update_excludes(copier_yml):
+    kept = [line for line in copier_yml.splitlines() if "_copier_operation" not in line and line != "_exclude:"]
+    return "\n".join(kept) + "\n"
+
+
+STARTER_CODE = {
+    "python": ["src/main.py", "tests/test_main.py"],
+    "fastapi": ["src/api.py", "tests/test_api.py"],
+    "frontend": ["frontend/e2e/home.spec.ts", "frontend/lib/site.ts", "frontend/lib/utils.ts"],
+    "nextjs": [
+        "frontend/app/layout.tsx",
+        "frontend/app/page.tsx",
+        "frontend/app/page.test.tsx",
+        "frontend/app/globals.css",
+    ],
+    "vite-react": [
+        "frontend/index.html",
+        "frontend/src/App.tsx",
+        "frontend/src/App.test.tsx",
+        "frontend/src/main.tsx",
+        "frontend/src/globals.css",
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    ("data", "groups"),
+    [
+        ({"project_type": "python"}, ["python"]),
+        (
+            {"project_type": "python", "backend": "fastapi", "frontend": "nextjs"},
+            ["python", "fastapi", "frontend", "nextjs"],
+        ),
+        ({"project_type": "python", "frontend": "vite-react"}, ["python", "frontend", "vite-react"]),
+    ],
+)
+def test_update_leaves_starter_code_alone(tmp_path, data, groups):
+    released = (Path(__file__).parent.parent / "copier.yml").read_text()
+    src, dst = generated_project(tmp_path, data, v1_copier_yml=without_update_excludes)
+    starters = [path for group in groups for path in STARTER_CODE[group]]
+    deleted, rewritten = starters[::2], starters[1::2]
+    for path in deleted:
+        (dst / path).unlink()
+    for path in rewritten:
+        (dst / path).write_text("mine\n")
+    commit_all("replace the starter code", cwd=dst)
+
+    if "frontend" in groups:
+        nvmrc = next(src.glob("template/*frontend*/.nvmrc"))
+        nvmrc.write_text("99\n")
+    release_template_change(src, copier_yml=released)
+    run_update(dst, defaults=True, overwrite=True)
+
+    assert "New convention" in (dst / "AGENTS.md").read_text()
+    for path in deleted:
+        assert not (dst / path).exists(), path
+    for path in rewritten:
+        assert (dst / path).read_text() == "mine\n", path
+    if "frontend" in groups:
+        assert (dst / "frontend" / ".nvmrc").read_text() == "99\n"
 
 
 @pytest.mark.parametrize("backend", ["none", "fastapi"])
