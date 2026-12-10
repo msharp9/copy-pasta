@@ -669,14 +669,13 @@ def test_dockerfile_docs_tell_the_user_to_lock(copie):
     assert "uv lock" not in read(copie.copy(), "README.md")
 
 
-def test_image_workflow_is_documented_only_with_a_dockerfile(copie):
+def test_image_workflow_is_documented_in_the_readme_only(copie):
     opted_in = copie.copy(extra_answers={"dockerfile": True})
     default = copie.copy()
 
-    for path in ["README.md", "AGENTS.md"]:
-        assert "ghcr.io/<owner>/<repo>" in read(opted_in, path)
-        assert "ghcr.io" not in read(default, path)
-    assert "scripts/image-src.sh" in read(opted_in, "AGENTS.md")
+    assert "ghcr.io/<owner>/<repo>" in read(opted_in, "README.md")
+    assert "ghcr.io" not in read(default, "README.md")
+    assert read(opted_in, "AGENTS.md") == read(default, "AGENTS.md")
 
 
 @pytest.mark.parametrize(
