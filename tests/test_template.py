@@ -245,30 +245,56 @@ def test_existing_readme_is_not_overwritten(copie, tmp_path):
     assert (target / "README.md").read_text() == "mine\n"
 
 
-def test_update_delivers_template_changes(tmp_path):
-    def git(*args, cwd):
-        subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+def git(*args, cwd):
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
 
+
+def commit_all(message, cwd):
+    git("add", "-A", cwd=cwd)
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", message, cwd=cwd)
+
+
+def generated_project(tmp_path, data):
     src = tmp_path / "src"
     shutil.copytree(Path(__file__).parent.parent, src, ignore=shutil.ignore_patterns(".git", ".venv"))
     git("init", "-q", cwd=src)
-    git("add", "-A", cwd=src)
-    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "v1", cwd=src)
+    commit_all("v1", cwd=src)
     git("tag", "v1.0.0", cwd=src)
     dst = tmp_path / "dst"
-    run_copy(str(src), dst, data={"project_type": "go"}, defaults=True)
+    run_copy(str(src), dst, data=data, defaults=True)
     git("init", "-q", cwd=dst)
-    git("add", "-A", cwd=dst)
-    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "gen", cwd=dst)
+    commit_all("gen", cwd=dst)
+    return src, dst
 
+
+def release_template_change(src):
     agents = src / "template" / "AGENTS.md.jinja"
     agents.write_text(agents.read_text() + "\n- **New convention.**\n")
-    git("add", "-A", cwd=src)
-    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "v2", cwd=src)
+    commit_all("v2", cwd=src)
     git("tag", "v2.0.0", cwd=src)
+
+
+def test_update_delivers_template_changes(tmp_path):
+    src, dst = generated_project(tmp_path, {"project_type": "go"})
+
+    release_template_change(src)
     run_update(dst, defaults=True, overwrite=True)
 
     assert "New convention" in (dst / "AGENTS.md").read_text()
+
+
+def test_update_leaves_sample_code_alone(tmp_path):
+    src, dst = generated_project(tmp_path, {"project_type": "python"})
+    (dst / "tests" / "test_main.py").unlink()
+    (dst / "src" / "main.py").write_text("def run():\n    return 1\n")
+    commit_all("replace the sample code", cwd=dst)
+
+    release_template_change(src)
+    run_update(dst, defaults=True, overwrite=True)
+
+    assert "New convention" in (dst / "AGENTS.md").read_text()
+    assert not (dst / "tests" / "test_main.py").exists()
+    assert (dst / "src" / "main.py").read_text() == "def run():\n    return 1\n"
 
 
 @pytest.mark.parametrize("backend", ["none", "fastapi"])
