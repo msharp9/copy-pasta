@@ -103,7 +103,8 @@ jobs:
         working-directory: test_go
         run: |
           go vet ./...
-          go test -race ./...
+          go test -race -coverprofile=coverage.out ./...
+          go tool cover -func=coverage.out | awk '/^total:/ { sub("%", "", $3); print "coverage " $3 "%"; if ($3 + 0 < 95) { print "below 95%"; exit 1 } }'
       - name: Lint the generated go project
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:

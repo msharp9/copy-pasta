@@ -804,3 +804,24 @@ def test_image_src_changes_only_with_inputs(copie):
     invalid = subprocess.run(["scripts/image-src.sh", "nope"], check=False, cwd=project, capture_output=True, text=True)
     assert invalid.returncode != 0
     assert invalid.stdout == ""
+
+
+def test_go_ci_enforces_the_coverage_floor(copie):
+    ci = yaml.safe_load(read(copie.copy(extra_answers={"project_type": "go"}), ".github/workflows/ci.yml"))
+    test = next(step["run"] for step in ci["jobs"]["go"]["steps"] if "go test" in step.get("run", ""))
+
+    assert "-coverprofile=coverage.out" in test
+    assert "$3 + 0 < 95" in test
+
+
+@pytest.mark.parametrize("frontend", ["nextjs", "vite-react"])
+def test_frontend_tests_enforce_the_coverage_floor(copie, frontend):
+    result = copie.copy(extra_answers={"frontend": frontend})
+    package = json.loads(read(result, "frontend/package.json"))
+    config = read(result, "frontend/vitest.config.ts")
+
+    assert package["scripts"]["test"] == "vitest run --coverage"
+    assert package["devDependencies"]["@vitest/coverage-v8"] == package["devDependencies"]["vitest"]
+    assert "thresholds: { lines: 95, functions: 95, branches: 95, statements: 95 }" in config
+    assert "coverage/" in read(result, "frontend/.prettierignore").splitlines()
+    assert "/frontend/coverage/" in read(result, ".gitignore").splitlines()
