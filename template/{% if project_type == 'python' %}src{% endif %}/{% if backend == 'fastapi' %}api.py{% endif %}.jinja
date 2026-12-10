@@ -34,6 +34,16 @@ def is_unrouted_page_request(request: Request, error: HTTPException) -> bool:
 
 
 def serve_frontend(app: FastAPI, dist: Path) -> None:
+    """Serve the built frontend in ``dist`` from ``app``, if it has been built.
+
+    ``/assets`` serves the build's assets. A GET or HEAD that matches no route and isn't under
+    ``/api`` or ``/assets`` gets the built file at that path, or ``index.html`` for client-side
+    routing; anything else keeps its 404. Registering another ``HTTPException`` handler replaces
+    this fallback.
+
+    :param app: the application to serve the frontend from.
+    :param dist: the frontend's build output, ``frontend/dist``.
+    """
     if not dist.is_dir():
         return
     root = dist.resolve()

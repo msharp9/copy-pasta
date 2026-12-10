@@ -4,112 +4,30 @@
 
 ## Conventions
 
-- **Pin third-party code by commit SHA**, with the version in a trailing comment: GitHub Actions `uses:`
-  and prek `rev`. A tag can be moved to point at different code; a SHA can't. zizmor enforces
-  this for workflows. Dependabot updates the workflow pins; update hook revs with
-  `uvx prek autoupdate --freeze`.
 - **Work in a git worktree on its own branch** and open a PR for every change. Other sessions may share
   this checkout. Put worktrees in `.worktrees/<branch>` inside this repo (it's gitignored), never beside
   it or anywhere else.
 - **No comments in code.** Names and structure carry the meaning. A comment is only for something the
   code can't say, such as a workaround for an upstream bug, and has to justify itself.
 {% if project_type == 'python' %}
-- **Docstrings are documentation, not comments.** Give public modules, classes and functions
-  docstrings that Sphinx autodoc can render (reStructuredText fields such as `:param:` and
-  `:returns:`), with examples written as doctests (`>>>`). The tests don't collect them by default;
-  check them with `uv run pytest --doctest-modules src`. Keep them accurate: they're part of the code.
+- **Docstrings are documentation, not comments**: write them for Sphinx autodoc, with doctest examples.
 {%     if frontend != 'none' %}
   In `frontend/`, document exported components and functions with TSDoc.
 {%     endif %}
 {% elif project_type == 'go' %}
-- **Doc comments are documentation, not comments.** Give every exported identifier a doc comment
-  that starts with its name, for `go doc` and pkg.go.dev. Show usage in `Example` functions in
-  `_test.go` files: `go test` runs an Example and checks its output when it ends with an
-  `// Output:` comment, and only compiles it otherwise. Keep them accurate: they're part of the code.
+- **Doc comments are documentation, not comments**: write them for `go doc`, with `Example` functions.
 {% else %}
-- **API docs in the language's own format are documentation, not comments**: docstrings, JSDoc or
-  TSDoc, rustdoc, Javadoc and the like. Write them so the language's doc tools can render them, and
-  test their examples where the tooling allows. Keep them accurate: they're part of the code.
+- **API docs in the language's own format are documentation, not comments**: write them for its doc tool.
 {% endif %}
-- **Keep notes in {{ 'beads' if use_beads else 'the issue tracker' }}, not docs.** Docs are for users:
-  short and succinct.
+- **Pin third-party code by commit SHA** with the version in a trailing comment; update prek revs with
+  `uvx prek autoupdate --freeze`.
+- **Keep notes in {{ 'beads' if use_beads else 'the issue tracker' }}, not docs.** Docs are for users.
 - **Record decisions that are expensive to reverse as ADRs** in `docs/decisions/` with the `write-adr`
   skill from [msharp9/sharp-skills](https://github.com/msharp9/sharp-skills).
-{% if project_type == 'python' %}
-- **Test coverage stays at 95% or above.** `uv run pytest` fails below it (`fail_under` in
-  `pyproject.toml`).
-{% else %}
-- **Test coverage stays at 95% or above.**
-{% endif %}
-- **Everything is linted and formatted.** The hooks in `prek.toml` are the source of
-  truth: run `uvx prek run --all-files`; CI runs the same hooks, and also scans the whole git
-  history with gitleaks, since the commit hook only sees staged changes.
 - **Every PR gets an independent review** before merge, with the `review-pr` skill from
   [msharp9/sharp-skills](https://github.com/msharp9/sharp-skills).
-{% if project_type == 'python' %}
-
-## Commands
-
-```bash
-uv sync                  # install
-uv run pytest            # tests + coverage
-uv run ruff check        # lint
-uv run ruff format       # format
-{%     if backend == 'fastapi' %}
-uv run fastapi dev src/api.py  # backend dev server on :8000
-{%     endif %}
-```
-{%     if frontend == 'nextjs' %}
-
-The Next.js app lives in `frontend/` and has its own `AGENTS.md`; read it before changing frontend code.
-Run these from `frontend/`:
-
-```bash
-npm install              # install
-npm run dev              # dev server on :3000
-npm test                 # unit tests (Vitest)
-npm run test:e2e         # end-to-end tests (Playwright)
-npm run lint             # ESLint
-npm run typecheck        # tsc
-npm run format           # Prettier
-npx shadcn add <name>    # add a shadcn/ui component
-```
-{%     elif frontend == 'vite-react' %}
-
-The Vite React app lives in `frontend/`. Run these from `frontend/`:
-
-```bash
-npm install              # install
-npm run dev              # dev server on :5173
-npm run build            # production build in frontend/dist
-npm test                 # unit tests (Vitest)
-npm run test:e2e         # end-to-end tests (Playwright)
-npm run lint             # ESLint
-npm run typecheck        # tsc
-npm run format           # Prettier
-npx shadcn add <name>    # add a shadcn/ui component
-```
-{%         if backend == 'fastapi' %}
-
-In production the FastAPI app serves `frontend/dist`, so build the frontend before starting the backend.
-Keep API routes under `/api`: the dev server proxies `/api` and `/health` to :8000. A GET or HEAD that
-matches no route and isn't under `/api` or `/assets` gets the built file at that path, or `index.html`
-for client-side routing; anything else keeps its 404. Registering your own `HTTPException` handler
-replaces this fallback.
-{%         else %}
-
-The build in `frontend/dist` is static: serve it from any static host.
-{%         endif %}
-{%     endif %}
-{% elif project_type == 'go' %}
-
-## Commands
-
-```bash
-go run .                 # run
-go build ./...           # build
-go test -race ./...      # tests
-go vet ./...             # vet
-golangci-lint run        # lint
-```
+{% if frontend == 'nextjs' %}
+- **Read `frontend/AGENTS.md` before changing frontend code.**
+{% elif frontend == 'vite-react' and backend == 'fastapi' %}
+- **Keep API routes under `/api`**: the dev server proxies it, and the built frontend's fallback skips it.
 {% endif %}

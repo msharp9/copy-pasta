@@ -113,7 +113,7 @@ def test_shared_conventions(copie, project_type):
     result = copie.copy(extra_answers={"project_type": project_type})
     agents = read(result, "AGENTS.md")
 
-    for convention in ["commit SHA", ".worktrees/<branch>", "No comments in code", "write-adr", "95%", "review-pr"]:
+    for convention in ["commit SHA", ".worktrees/<branch>", "No comments in code", "write-adr", "review-pr"]:
         assert convention in agents
     assert ".DS_Store" in read(result, ".gitignore")
     assert ".worktrees/" in read(result, ".gitignore").splitlines()
@@ -217,8 +217,8 @@ def test_go_project(copie):
     gitignore = read(result, ".gitignore").splitlines()
     for entry in GO_GITIGNORE:
         assert entry in gitignore
-    assert "go test -race ./..." in read(result, "AGENTS.md")
-    assert "golangci-lint run" in read(result, "AGENTS.md")
+    assert "go test -race ./..." in read(result, "README.md")
+    assert "golangci-lint run" in read(result, "README.md")
     ci = read(result, ".github/workflows/ci.yml")
     assert "go-version-file: go.mod" in ci
     assert "go test -race" in ci
@@ -238,7 +238,7 @@ def test_go_starter_code(copie):
     assert result.answers["go_module"] == "github.com/msharp9/default_name"
     for doc in ["README.md", "AGENTS.md"]:
         assert "go mod init" not in read(result, doc)
-        assert "go run ." in read(result, doc)
+    assert "go run ." in read(result, "README.md")
 
 
 @pytest.mark.parametrize(
@@ -455,9 +455,12 @@ def test_backend_and_frontend_combinations(copie, backend, frontend):
     assert ('"eslint-config-next"' in read(result, ".github/dependabot.yml")) == (frontend == "nextjs")
     assert ('"@vitejs/plugin-react"' in read(result, ".github/dependabot.yml")) == (frontend == "vite-react")
     assert ("/frontend/node_modules/" in read(result, ".gitignore")) == has_frontend
-    for doc in ["AGENTS.md", "README.md"]:
-        assert ("fastapi dev src/api.py" in read(result, doc)) == (backend == "fastapi")
-        assert ("npm run dev" in read(result, doc)) == has_frontend
+    assert ("fastapi dev src/api.py" in read(result, "README.md")) == (backend == "fastapi")
+    assert ("npm run dev" in read(result, "README.md")) == has_frontend
+    assert ("API routes under `/api`" in read(result, "AGENTS.md")) == (
+        frontend == "vite-react" and backend == "fastapi"
+    )
+    assert ("frontend/AGENTS.md" in read(result, "AGENTS.md")) == (frontend == "nextjs")
     assert not (result.project_dir / "frontend" / "package-lock.json").exists()
 
 
@@ -545,7 +548,6 @@ def test_vite_react_without_backend_is_a_static_site(copie):
 
     assert result.exit_code == 0
     assert not (result.project_dir / "src" / "api.py").exists()
-    assert "static host" in read(result, "AGENTS.md")
     assert "static site" in read(result, "README.md")
 
 
@@ -678,3 +680,20 @@ def test_agents_md_treats_api_docs_as_documentation(copie, answers, expected, ab
     assert expected in agents
     assert absent not in agents
     assert "No comments in code" in agents
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        {"project_type": "python", "backend": "fastapi", "frontend": "vite-react", "dockerfile": True},
+        {"project_type": "python", "frontend": "nextjs", "use_beads": True},
+        {"project_type": "go"},
+        {"project_type": "generic"},
+    ],
+)
+def test_agents_md_holds_only_rules_not_the_readme(copie, answers):
+    agents = read(copie.copy(extra_answers=answers), "AGENTS.md")
+
+    assert "```" not in agents
+    assert "## Commands" not in agents
+    assert len(agents.splitlines()) <= 25
