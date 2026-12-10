@@ -834,6 +834,7 @@ def test_frontend_tests_enforce_the_coverage_floor(copie, frontend):
     assert "thresholds: { lines: 95, functions: 95, branches: 95, statements: 95 }" in config
     assert 'include: ["**/*.{ts,tsx}"]' in config
     assert '"components/ui/**"' in config
+    assert '"lib/utils.ts"' in config
     assert 'patterns: ["vitest", "@vitest/*"]' in read(result, ".github/dependabot.yml")
     assert "coverage/" in read(result, "frontend/.prettierignore").splitlines()
     assert "/frontend/coverage/" in read(result, ".gitignore").splitlines()
