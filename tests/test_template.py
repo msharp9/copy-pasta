@@ -811,7 +811,16 @@ def test_go_ci_enforces_the_coverage_floor(copie):
     test = next(step["run"] for step in ci["jobs"]["go"]["steps"] if "go test" in step.get("run", ""))
 
     assert "-coverprofile=coverage.out" in test
-    assert "$3 + 0 < 95" in test
+    gate = next(line.strip() for line in test.splitlines() if line.strip().startswith("go tool cover"))
+    own_ci = (Path(__file__).parent.parent / ".github/workflows/ci.yml").read_text()
+    assert gate in own_ci, "the template's own go job must run the same coverage gate"
+    awk = gate.split("awk ", 1)[1].strip("'")
+    for total, passes in [("100.0%", True), ("95.0%", True), ("94.9%", False), ("80.0%", False)]:
+        out = subprocess.run(
+            ["awk", awk], input=f"total:\t(statements)\t{total}\n", capture_output=True, text=True, check=False
+        )
+        assert (out.returncode == 0) == passes, total
+    assert subprocess.run(["awk", awk], input="", capture_output=True, text=True, check=False).returncode != 0
 
 
 @pytest.mark.parametrize("frontend", ["nextjs", "vite-react"])
@@ -823,5 +832,8 @@ def test_frontend_tests_enforce_the_coverage_floor(copie, frontend):
     assert package["scripts"]["test"] == "vitest run --coverage"
     assert package["devDependencies"]["@vitest/coverage-v8"] == package["devDependencies"]["vitest"]
     assert "thresholds: { lines: 95, functions: 95, branches: 95, statements: 95 }" in config
+    assert 'include: ["**/*.{ts,tsx}"]' in config
+    assert '"components/ui/**"' in config
+    assert 'patterns: ["vitest", "@vitest/*"]' in read(result, ".github/dependabot.yml")
     assert "coverage/" in read(result, "frontend/.prettierignore").splitlines()
     assert "/frontend/coverage/" in read(result, ".gitignore").splitlines()
