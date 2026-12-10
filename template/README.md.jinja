@@ -94,6 +94,11 @@ docker build -t {{ name }} .
 docker run --rm {{ name }}
 ```
 
+CI builds the image when a PR changes it and publishes it to the GitHub Container Registry
+(`ghcr.io/<owner>/<repo>`) from main, skipping any build whose inputs are already published. Each
+run's summary prints the `image@sha256:...` pin to deploy. A new package is private; change that
+in its package settings if it should be public.
+
 {% endif %}
 ## Contributing
 

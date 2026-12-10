@@ -101,6 +101,17 @@ replaces this fallback.
 The build in `frontend/dist` is static: serve it from any static host.
 {%         endif %}
 {%     endif %}
+{%     if dockerfile %}
+
+## Image
+
+`.github/workflows/image.yml` builds the `Dockerfile`'s image, and on main publishes it to
+`ghcr.io/<owner>/<repo>`, tagged with the commit and with its src tag: `scripts/image-src.sh` hashes
+every build input (the files in its `INPUTS`). Main publishes only when the registry lacks that src
+tag, and a PR builds only when its src tag differs from main's, so changes elsewhere never rebuild.
+When the `Dockerfile` copies a new path, add it to `INPUTS` and to the workflow's `paths`, or changes
+to it won't rebuild the image. Deploy by digest: each run's summary prints the pin.
+{%     endif %}
 {% elif project_type == 'go' %}
 
 ## Commands

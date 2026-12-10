@@ -91,6 +91,16 @@ base image is pinned by digest and the dependencies are pinned by `uv.lock` (the
 so run `uv lock` and commit the lock first). Dependabot's `docker` ecosystem is enabled so the digests get
 bumped. It's off by default.
 
+The project also gets `.github/workflows/image.yml`, which publishes the image to
+`ghcr.io/<owner>/<repo>` from main with the repository's own token, and avoids rebuilding an image
+that hasn't changed. `scripts/image-src.sh` hashes the build inputs (the `Dockerfile`, `.dockerignore`,
+`pyproject.toml`, `uv.lock`, `src/` and the script itself) from git into a `src-<hash>` tag. Main
+pushes the commit tag and the src tag only when the registry lacks that src tag, so pushes that change
+nothing the image uses, or that change only the workflow, build nothing. That check also catches up a
+run GitHub dropped. A PR builds without pushing, and only when its src tag differs from the main it
+was merged with (the merge commit's first parent, not the PR event's stale `base.sha`) or when it
+changes the workflow.
+
 ## Development
 
 ### Starter code versus configuration
