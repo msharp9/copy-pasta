@@ -245,7 +245,14 @@ def test_go_starter_code(copie):
     ("name", "module"),
     [
         ("My App", "github.com/msharp9/my-app"),
-        ("Named @nything-You_Want$", "github.com/msharp9/named--nything-you_want-"),
+        ("Named @nything-You_Want$", "github.com/msharp9/named--nything-you_want"),
+        ("(beta) tool", "github.com/msharp9/beta--tool"),
+        ("-app-", "github.com/msharp9/app"),
+        ("app.", "github.com/msharp9/app"),
+        ("app~1", "github.com/msharp9/app-1"),
+        ("!!!", "github.com/msharp9/app"),
+        ("名前", "github.com/msharp9/app"),
+        ("my.app", "github.com/msharp9/my.app"),
     ],
 )
 def test_go_module_default_is_a_valid_path(copie, name, module):
@@ -262,9 +269,23 @@ def test_go_module_answer_flows_through(copie):
     assert "go_module: example.com/team/tool" in read(result, ".copier-answers.yml")
 
 
-@pytest.mark.parametrize("go_module", ["", " ", "example.com/my tool", " example.com/tool", "example.com/tool\n"])
-def test_go_module_rejects_empty_or_whitespace(tmp_path, go_module):
-    with pytest.raises(ValueError, match="go_module must be a module path"):
+@pytest.mark.parametrize(
+    ("go_module", "error"),
+    [
+        ("", "go_module path elements must not be empty"),
+        (" ", "go_module must be a module path with no whitespace"),
+        ("example.com/my tool", "go_module must be a module path with no whitespace"),
+        (" example.com/tool", "go_module must be a module path with no whitespace"),
+        ("example.com/tool\n", "go_module must be a module path with no whitespace"),
+        ("example.com//tool", "go_module path elements must not be empty"),
+        ("example.com/tool/", "go_module path elements must not be empty"),
+        ("-tool", "start with '-' or '.'"),
+        ("example.com/.tool", "start with '-' or '.'"),
+        ("example.com/tool.", "or end with '.'"),
+    ],
+)
+def test_go_module_rejects_invalid_paths(tmp_path, go_module, error):
+    with pytest.raises(ValueError, match=re.escape(error)):
         run_copy(
             str(Path(__file__).parent.parent),
             tmp_path / "project",

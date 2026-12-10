@@ -27,10 +27,16 @@ project_type:
 
 go_module:
   type: str
-  default: "github.com/msharp9/{% for char in name | lower %}{{ char if char in 'abcdefghijklmnopqrstuvwxyz0123456789-._~' else '-' }}{% endfor %}"
+  default: >-
+    {% set slug %}{% for char in name | lower %}{{ char if char in 'abcdefghijklmnopqrstuvwxyz0123456789-._' else '-' }}{% endfor %}{% endset -%}
+    github.com/msharp9/{{ slug | trim('-._') or 'app' }}
   when: "{{ project_type == 'go' }}"
   help: The Go module path, e.g. github.com/owner/repo
-  validator: "{% if go_module.split() != [go_module] %}go_module must be a module path with no whitespace{% endif %}"
+  validator: >-
+    {% if go_module.split() != [go_module] %}go_module must be a module path with no whitespace{% endif %}
+    {% for element in go_module.split('/') if not element or element[0] in '-.' or element[-1] == '.' %}
+    {% if loop.first %}go_module path elements must not be empty, start with '-' or '.', or end with '.'{% endif %}
+    {% endfor %}
 
 backend:
   type: str
