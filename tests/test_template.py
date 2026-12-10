@@ -254,9 +254,12 @@ def commit_all(message, cwd):
     git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", message, cwd=cwd)
 
 
-def generated_project(tmp_path, data):
+def generated_project(tmp_path, data, v1_copier_yml=None):
     src = tmp_path / "src"
     shutil.copytree(Path(__file__).parent.parent, src, ignore=shutil.ignore_patterns(".git", ".venv"))
+    released = (src / "copier.yml").read_text()
+    if v1_copier_yml:
+        (src / "copier.yml").write_text(v1_copier_yml(released))
     git("init", "-q", cwd=src)
     commit_all("v1", cwd=src)
     git("tag", "v1.0.0", cwd=src)
@@ -267,9 +270,11 @@ def generated_project(tmp_path, data):
     return src, dst
 
 
-def release_template_change(src):
+def release_template_change(src, copier_yml=None):
     agents = src / "template" / "AGENTS.md.jinja"
     agents.write_text(agents.read_text() + "\n- **New convention.**\n")
+    if copier_yml:
+        (src / "copier.yml").write_text(copier_yml)
     commit_all("v2", cwd=src)
     git("tag", "v2.0.0", cwd=src)
 
@@ -283,13 +288,19 @@ def test_update_delivers_template_changes(tmp_path):
     assert "New convention" in (dst / "AGENTS.md").read_text()
 
 
+def without_update_excludes(copier_yml):
+    kept = [line for line in copier_yml.splitlines() if "_copier_operation" not in line and line != "_exclude:"]
+    return "\n".join(kept) + "\n"
+
+
 def test_update_leaves_sample_code_alone(tmp_path):
-    src, dst = generated_project(tmp_path, {"project_type": "python"})
+    released = (Path(__file__).parent.parent / "copier.yml").read_text()
+    src, dst = generated_project(tmp_path, {"project_type": "python"}, v1_copier_yml=without_update_excludes)
     (dst / "tests" / "test_main.py").unlink()
     (dst / "src" / "main.py").write_text("def run():\n    return 1\n")
     commit_all("replace the sample code", cwd=dst)
 
-    release_template_change(src)
+    release_template_change(src, copier_yml=released)
     run_update(dst, defaults=True, overwrite=True)
 
     assert "New convention" in (dst / "AGENTS.md").read_text()

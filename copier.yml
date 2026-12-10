@@ -1,5 +1,5 @@
 ---
-_min_copier_version: 9.6.0
+_min_copier_version: 9.10.3
 _subdirectory: template
 _envops:
   trim_blocks: true
@@ -86,14 +86,6 @@ _message_after_update: |
     uvx prek install --overwrite
 
 _exclude:
-  - copier.yaml
-  - copier.yml
-  - "~*"
-  - "*.py[co]"
-  - __pycache__
-  - .git
-  - .DS_Store
-  - .svn
   - "{% if _copier_operation == 'update' %}src/main.py{% endif %}"
   - "{% if _copier_operation == 'update' %}tests/test_main.py{% endif %}"
 

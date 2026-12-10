@@ -58,7 +58,8 @@ uvx copier update
 ```
 
 The sample code in python projects (`src/main.py` and `tests/test_main.py`) is generated once.
-Updates never touch it, so replace or delete it freely.
+`copier update` never touches it, so replace or delete it freely. `copier recopy` regenerates
+the whole project, sample code included.
 
 Answer yes to `auto_update` and the project gets a `renovate.json` that enables only Renovate's
 [copier manager](https://docs.renovatebot.com/modules/manager/copier/): when this template has a new
