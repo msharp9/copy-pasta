@@ -97,6 +97,10 @@ _message_after_update: |
   If this update replaced .pre-commit-config.yml with prek.toml, move any hooks you added there into
   prek.toml, then reinstall the git hooks:
     uvx prek install --overwrite
+  {% if frontend != 'none' %}
+  If this update changed frontend/package.json, refresh the lockfile and commit it; CI runs npm ci:
+    cd frontend && npm install
+  {% endif %}
 
 _exclude:
   - "{% if _copier_operation == 'update' %}src/main.py{% endif %}"

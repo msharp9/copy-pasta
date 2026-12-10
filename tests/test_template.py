@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 from copier import run_copy, run_update
+from jinja2 import Environment
 
 COMMON_FILES = [
     ".copier-answers.yml",
@@ -36,6 +37,7 @@ SHARED_FRONTEND_FILES = [
     "frontend/package.json",
     "frontend/playwright.config.ts",
     "frontend/test/setup.ts",
+    "frontend/test/utils.test.ts",
     "frontend/tsconfig.json",
     "frontend/vitest.config.ts",
 ]
@@ -834,6 +836,18 @@ def test_frontend_tests_enforce_the_coverage_floor(copie, frontend):
     assert "thresholds: { lines: 95, functions: 95, branches: 95, statements: 95 }" in config
     assert 'include: ["**/*.{ts,tsx}"]' in config
     assert '"components/ui/**"' in config
+    assert "lib/utils" not in config
+    assert (result.project_dir / "frontend/test/utils.test.ts").exists()
     assert 'patterns: ["vitest", "@vitest/*"]' in read(result, ".github/dependabot.yml")
     assert "coverage/" in read(result, "frontend/.prettierignore").splitlines()
     assert "/frontend/coverage/" in read(result, ".gitignore").splitlines()
+
+
+@pytest.mark.parametrize("frontend", ["none", "nextjs"])
+def test_update_message_asks_for_a_fresh_lockfile_only_with_a_frontend(frontend):
+    copier_yml = yaml.safe_load((Path(__file__).parent.parent / "copier.yml").read_text())
+    env = Environment(**{key: value for key, value in copier_yml["_envops"].items() if key != "keep_trailing_newline"})
+
+    message = env.from_string(copier_yml["_message_after_update"]).render(frontend=frontend)
+
+    assert ("cd frontend && npm install" in message) == (frontend != "none")
