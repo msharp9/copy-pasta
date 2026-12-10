@@ -1,6 +1,6 @@
 [project]
 name = "copy-pasta"
-version = "0.4.1"
+version = "0.5.0"
 description = "Copier template for Python and generic projects"
 readme = "README.md"
 requires-python = ">=3.12"
