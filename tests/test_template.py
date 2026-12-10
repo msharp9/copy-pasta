@@ -22,6 +22,7 @@ COMMON_FILES = [
 ]
 GO_GITIGNORE = ["/bin/", "coverage.out", "*.test", ".DS_Store"]
 PYTHON_FILES = ["src/main.py", "pyproject.toml", "tests/test_main.py"]
+GO_FILES = ["go.mod", "main.go", "main_test.go"]
 FASTAPI_FILES = ["src/api.py", "tests/test_api.py"]
 SHARED_FRONTEND_FILES = [
     "frontend/.nvmrc",
@@ -226,6 +227,85 @@ def test_go_project(copie):
     assert "/bin/" not in read(copie.copy(extra_answers={"project_type": "generic"}), ".gitignore")
 
 
+def test_go_starter_code(copie):
+    result = copie.copy(extra_answers={"project_type": "go"})
+
+    for path in GO_FILES:
+        assert (result.project_dir / path).exists(), path
+    assert read(result, "go.mod") == "module github.com/msharp9/default_name\n\ngo 1.27\n"
+    assert "package main" in read(result, "main.go")
+    assert "// Output: Hello, Gopher!" in read(result, "main_test.go")
+    assert result.answers["go_module"] == "github.com/msharp9/default_name"
+    for doc in ["README.md", "AGENTS.md"]:
+        assert "go mod init" not in read(result, doc)
+        assert "go run ." in read(result, doc)
+
+
+@pytest.mark.parametrize(
+    ("name", "module"),
+    [
+        ("My App", "github.com/msharp9/my-app"),
+        ("Named @nything-You_Want$", "github.com/msharp9/named--nything-you_want"),
+        ("(beta) tool", "github.com/msharp9/beta--tool"),
+        ("-app-", "github.com/msharp9/app"),
+        ("app.", "github.com/msharp9/app"),
+        ("app~1", "github.com/msharp9/app-1"),
+        ("!!!", "github.com/msharp9/app"),
+        ("名前", "github.com/msharp9/app"),
+        ("my.app", "github.com/msharp9/my.app"),
+    ],
+)
+def test_go_module_default_is_a_valid_path(copie, name, module):
+    result = copie.copy(extra_answers={"project_type": "go", "name": name})
+
+    assert result.answers["go_module"] == module
+    assert read(result, "go.mod").startswith(f"module {module}\n")
+
+
+def test_go_module_answer_flows_through(copie):
+    result = copie.copy(extra_answers={"project_type": "go", "go_module": "example.com/team/tool"})
+
+    assert read(result, "go.mod").startswith("module example.com/team/tool\n")
+    assert "go_module: example.com/team/tool" in read(result, ".copier-answers.yml")
+
+
+@pytest.mark.parametrize(
+    ("go_module", "error"),
+    [
+        ("", "go_module path elements must not be empty"),
+        (" ", "go_module must be a module path with no whitespace"),
+        ("example.com/my tool", "go_module must be a module path with no whitespace"),
+        (" example.com/tool", "go_module must be a module path with no whitespace"),
+        ("example.com/tool\n", "go_module must be a module path with no whitespace"),
+        ("example.com//tool", "go_module path elements must not be empty"),
+        ("example.com/tool/", "go_module path elements must not be empty"),
+        ("-tool", "start with '-' or '.'"),
+        ("example.com/.tool", "start with '-' or '.'"),
+        ("example.com/tool.", "or end with '.'"),
+    ],
+)
+def test_go_module_rejects_invalid_paths(tmp_path, go_module, error):
+    with pytest.raises(ValueError, match=re.escape(error)):
+        run_copy(
+            str(Path(__file__).parent.parent),
+            tmp_path / "project",
+            data={"project_type": "go", "go_module": go_module},
+            defaults=True,
+            vcs_ref="HEAD",
+        )
+
+
+@pytest.mark.parametrize("project_type", ["python", "generic"])
+def test_go_starter_code_only_for_go(copie, project_type):
+    result = copie.copy(extra_answers={"project_type": project_type})
+
+    assert result.exit_code == 0
+    assert "go_module" not in result.answers
+    assert "go_module" not in read(result, ".copier-answers.yml")
+    for path in GO_FILES:
+        assert not (result.project_dir / path).exists(), path
+
+
 def test_gitignore_beads_entries_only_when_used(copie):
     with_beads = read(copie.copy(extra_answers={"use_beads": True}), ".gitignore").splitlines()
     without = read(copie.copy(), ".gitignore").splitlines()
@@ -294,6 +374,7 @@ def without_update_excludes(copier_yml):
 
 
 STARTER_CODE = {
+    "go": GO_FILES,
     "python": ["src/main.py", "tests/test_main.py"],
     "fastapi": ["src/api.py", "tests/test_api.py"],
     "frontend": ["frontend/e2e/home.spec.ts", "frontend/lib/site.ts", "frontend/lib/utils.ts"],
@@ -322,6 +403,7 @@ STARTER_CODE = {
             ["python", "fastapi", "frontend", "nextjs"],
         ),
         ({"project_type": "python", "frontend": "vite-react"}, ["python", "frontend", "vite-react"]),
+        ({"project_type": "go"}, ["go"]),
     ],
 )
 def test_update_leaves_starter_code_alone(tmp_path, data, groups):
@@ -338,6 +420,9 @@ def test_update_leaves_starter_code_alone(tmp_path, data, groups):
     if "frontend" in groups:
         nvmrc = next(src.glob("template/*frontend*/.nvmrc"))
         nvmrc.write_text("99\n")
+    if "go" in groups:
+        for starter in src.glob("template/*project_type == 'go'*"):
+            starter.write_text(starter.read_text() + "\n// changed\n")
     release_template_change(src, copier_yml=released)
     run_update(dst, defaults=True, overwrite=True)
 

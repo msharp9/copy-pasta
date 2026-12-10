@@ -27,13 +27,14 @@ jobs:
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           uv run copier copy --defaults --vcs-ref=HEAD . test_template
           uv run copier copy --defaults --vcs-ref=HEAD --data project_type=generic . test_generic
+          uv run copier copy --defaults --vcs-ref=HEAD --data project_type=go . test_go
           uv run copier copy --defaults --vcs-ref=HEAD --data backend=fastapi --data frontend=nextjs . test_web
           uv run copier copy --defaults --vcs-ref=HEAD --data backend=fastapi --data frontend=vite-react . test_spa
       - name: Lint code
         run: |
           uv run j2lint template --ignore S6
           uv run yamllint . --no-warnings
-          uv run zizmor .github test_template/.github test_generic/.github test_web/.github test_spa/.github
+          uv run zizmor .github test_template/.github test_generic/.github test_go/.github test_web/.github test_spa/.github
       - name: Run Format and Lint Checks
         run: |
           uv run ruff check .
@@ -78,3 +79,31 @@ jobs:
           npm run build
           npx playwright install --with-deps chromium
           npm run test:e2e
+
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the latest version of uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Generate a go project
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          uv sync
+          uv run copier copy --defaults --vcs-ref=HEAD --data project_type=go . test_go
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: test_go/go.mod
+      - name: Check the generated go project
+        working-directory: test_go
+        run: |
+          go vet ./...
+          go test -race ./...
+      - name: Lint the generated go project
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          working-directory: test_go

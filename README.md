@@ -10,7 +10,8 @@ Project template using copier as the engine. Pick a project type when you copy i
   - `frontend: vite-react`: a Vite React SPA in `frontend/` with the same tooling, CI job, Dependabot
     entry and `.nvmrc`. With `backend: fastapi` the FastAPI app serves the built `frontend/dist` at `/`
     and the dev server proxies `/api` and `/health` to it; without a backend the build is a static site.
-- `go`: Go-aware `.gitignore`, `go test -race` and golangci-lint in CI, gomod Dependabot.
+- `go`: a module (`go.mod` named by the `go_module` answer, default `github.com/msharp9/<name>`) with a
+  tested `main.go`, Go-aware `.gitignore`, `go test -race` and golangci-lint in CI, gomod Dependabot.
 - `generic`: no language scaffold.
 
 Every project gets an `AGENTS.md` with shared agent conventions, SHA-pinned CI, zizmor, Dependabot and
@@ -58,8 +59,9 @@ uvx copier update
 ```
 
 Starter code and its tests are generated once: `src/main.py` and `tests/test_main.py`, the FastAPI
-`src/api.py` and `tests/test_api.py`, and the frontend's pages, components, `lib/` helpers and e2e test.
-`copier update` never touches them, so replace or delete them freely; configuration such as
+`src/api.py` and `tests/test_api.py`, the frontend's pages, components, `lib/` helpers and e2e test, and
+a Go project's `go.mod`, `main.go` and `main_test.go`. `copier update` never touches them, so replace or
+delete them freely; `go.mod` is yours once you add dependencies. Configuration such as
 `pyproject.toml`, `package.json` and the lint, test and build configs keeps updating. `copier recopy`
 regenerates the whole project, starter code included.
 
@@ -94,8 +96,8 @@ bumped. It's off by default.
 ### Starter code versus configuration
 
 `_exclude` in `copier.yml` skips starter code on `copier update`: `src/main.py`, `src/api.py`, their
-tests, and `frontend/app/**`, `frontend/src/**`, `frontend/lib/**`, `frontend/e2e/**` and
-`frontend/index.html`. Updates never reach files there, so put new configuration files outside those
+tests, `frontend/app/**`, `frontend/src/**`, `frontend/lib/**`, `frontend/e2e/**`,
+`frontend/index.html`, and Go's `go.mod`, `main.go` and `main_test.go`. Updates never reach files there, so put new configuration files outside those
 paths, and add a new starter file to `_exclude` when you add it.
 
 ### Test your changes
