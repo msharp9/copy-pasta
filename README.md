@@ -5,13 +5,14 @@ Project template using copier as the engine. Pick a project type when you copy i
 - `python`: uv, ruff, pytest with a 95% coverage floor. Two optional add-ons:
   - `backend: fastapi`: a FastAPI app in `src/api.py` with a tested `/health` route.
   - `frontend: nextjs`: a Next.js app in `frontend/` (React, Tailwind, shadcn/ui, ESLint, Prettier,
-    Vitest, Playwright, npm) with its own CI job, Dependabot entry and Node version in `.nvmrc`. No lockfile is shipped, like
+    Vitest with a 95% coverage floor, Playwright, npm) with its own CI job, Dependabot entry and Node version in `.nvmrc`. No lockfile is shipped, like
     `uv.lock`: run `npm install` in `frontend/` and commit `package-lock.json` before the first push.
   - `frontend: vite-react`: a Vite React SPA in `frontend/` with the same tooling, CI job, Dependabot
     entry and `.nvmrc`. With `backend: fastapi` the FastAPI app serves the built `frontend/dist` at `/`
     and the dev server proxies `/api` and `/health` to it; without a backend the build is a static site.
 - `go`: a module (`go.mod` named by the `go_module` answer, default `github.com/msharp9/<name>`) with a
-  tested `main.go`, Go-aware `.gitignore`, `go test -race` and golangci-lint in CI, gomod Dependabot.
+  tested `main.go`, Go-aware `.gitignore`, `go test -race` with a 95% coverage floor and golangci-lint in
+  CI, gomod Dependabot.
 - `generic`: no language scaffold.
 
 Every project gets an `AGENTS.md` with shared agent conventions, SHA-pinned CI, zizmor, Dependabot and

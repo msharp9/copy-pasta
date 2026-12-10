@@ -115,7 +115,7 @@ def test_shared_conventions(copie, project_type):
     result = copie.copy(extra_answers={"project_type": project_type})
     agents = read(result, "AGENTS.md")
 
-    for convention in ["commit SHA", ".worktrees/<branch>", "No comments in code", "write-adr", "95%", "review-pr"]:
+    for convention in ["commit SHA", ".worktrees/<branch>", "No comments in code", "write-adr", "review-pr"]:
         assert convention in agents
     assert ".DS_Store" in read(result, ".gitignore")
     assert ".worktrees/" in read(result, ".gitignore").splitlines()
@@ -224,8 +224,8 @@ def test_go_project(copie):
     gitignore = read(result, ".gitignore").splitlines()
     for entry in GO_GITIGNORE:
         assert entry in gitignore
-    assert "go test -race ./..." in read(result, "AGENTS.md")
-    assert "golangci-lint run" in read(result, "AGENTS.md")
+    assert "go test -race ./..." in read(result, "README.md")
+    assert "golangci-lint run" in read(result, "README.md")
     ci = read(result, ".github/workflows/ci.yml")
     assert "go-version-file: go.mod" in ci
     assert "go test -race" in ci
@@ -245,7 +245,7 @@ def test_go_starter_code(copie):
     assert result.answers["go_module"] == "github.com/msharp9/default_name"
     for doc in ["README.md", "AGENTS.md"]:
         assert "go mod init" not in read(result, doc)
-        assert "go run ." in read(result, doc)
+    assert "go run ." in read(result, "README.md")
 
 
 @pytest.mark.parametrize(
@@ -462,9 +462,13 @@ def test_backend_and_frontend_combinations(copie, backend, frontend):
     assert ('"eslint-config-next"' in read(result, ".github/dependabot.yml")) == (frontend == "nextjs")
     assert ('"@vitejs/plugin-react"' in read(result, ".github/dependabot.yml")) == (frontend == "vite-react")
     assert ("/frontend/node_modules/" in read(result, ".gitignore")) == has_frontend
-    for doc in ["AGENTS.md", "README.md"]:
-        assert ("fastapi dev src/api.py" in read(result, doc)) == (backend == "fastapi")
-        assert ("npm run dev" in read(result, doc)) == has_frontend
+    assert ("fastapi dev src/api.py" in read(result, "README.md")) == (backend == "fastapi")
+    assert ("npm run dev" in read(result, "README.md")) == has_frontend
+    assert ("npx shadcn add <name>" in read(result, "README.md")) == has_frontend
+    assert ("API routes under `/api`" in read(result, "AGENTS.md")) == (
+        frontend == "vite-react" and backend == "fastapi"
+    )
+    assert ("frontend/AGENTS.md" in read(result, "AGENTS.md")) == (frontend == "nextjs")
     assert not (result.project_dir / "frontend" / "package-lock.json").exists()
 
 
@@ -552,7 +556,6 @@ def test_vite_react_without_backend_is_a_static_site(copie):
 
     assert result.exit_code == 0
     assert not (result.project_dir / "src" / "api.py").exists()
-    assert "static host" in read(result, "AGENTS.md")
     assert "static site" in read(result, "README.md")
 
 
@@ -699,6 +702,32 @@ def test_agents_md_treats_api_docs_as_documentation(copie, answers, expected, ab
     assert "No comments in code" in agents
 
 
+@pytest.mark.parametrize(
+    "answers",
+    [
+        {"project_type": "python", "backend": "fastapi", "frontend": "vite-react", "dockerfile": True},
+        {"project_type": "python", "frontend": "nextjs", "use_beads": True},
+        {"project_type": "go"},
+        {"project_type": "generic"},
+    ],
+)
+def test_agents_md_holds_only_rules_not_the_readme(copie, answers):
+    agents = read(copie.copy(extra_answers=answers), "AGENTS.md")
+
+    assert "```" not in agents
+    assert "## Commands" not in agents
+    assert len(agents.splitlines()) <= 25
+
+
+@pytest.mark.parametrize("project_type", ["python", "go", "generic"])
+def test_agents_md_leaves_coverage_to_ci(copie, project_type):
+    assert "coverage" not in read(copie.copy(extra_answers={"project_type": project_type}), "AGENTS.md")
+
+
+def test_agents_md_says_how_to_run_doctests(copie):
+    assert "uv run pytest --doctest-modules src" in read(copie.copy(), "AGENTS.md")
+
+
 def image_inputs(project):
     script = (project / "scripts/image-src.sh").read_text()
     return re.search(r"^INPUTS=\((.*)\)$", script, re.MULTILINE).group(1).split()
@@ -775,3 +804,36 @@ def test_image_src_changes_only_with_inputs(copie):
     invalid = subprocess.run(["scripts/image-src.sh", "nope"], check=False, cwd=project, capture_output=True, text=True)
     assert invalid.returncode != 0
     assert invalid.stdout == ""
+
+
+def test_go_ci_enforces_the_coverage_floor(copie):
+    ci = yaml.safe_load(read(copie.copy(extra_answers={"project_type": "go"}), ".github/workflows/ci.yml"))
+    test = next(step["run"] for step in ci["jobs"]["go"]["steps"] if "go test" in step.get("run", ""))
+
+    assert "-coverprofile=coverage.out" in test
+    gate = next(line.strip() for line in test.splitlines() if line.strip().startswith("go tool cover"))
+    own_ci = (Path(__file__).parent.parent / ".github/workflows/ci.yml").read_text()
+    assert gate in own_ci, "the template's own go job must run the same coverage gate"
+    awk = gate.split("awk ", 1)[1].strip("'")
+    for total, passes in [("100.0%", True), ("95.0%", True), ("94.9%", False), ("80.0%", False)]:
+        out = subprocess.run(
+            ["awk", awk], input=f"total:\t(statements)\t{total}\n", capture_output=True, text=True, check=False
+        )
+        assert (out.returncode == 0) == passes, total
+    assert subprocess.run(["awk", awk], input="", capture_output=True, text=True, check=False).returncode != 0
+
+
+@pytest.mark.parametrize("frontend", ["nextjs", "vite-react"])
+def test_frontend_tests_enforce_the_coverage_floor(copie, frontend):
+    result = copie.copy(extra_answers={"frontend": frontend})
+    package = json.loads(read(result, "frontend/package.json"))
+    config = read(result, "frontend/vitest.config.ts")
+
+    assert package["scripts"]["test"] == "vitest run --coverage"
+    assert package["devDependencies"]["@vitest/coverage-v8"] == package["devDependencies"]["vitest"]
+    assert "thresholds: { lines: 95, functions: 95, branches: 95, statements: 95 }" in config
+    assert 'include: ["**/*.{ts,tsx}"]' in config
+    assert '"components/ui/**"' in config
+    assert 'patterns: ["vitest", "@vitest/*"]' in read(result, ".github/dependabot.yml")
+    assert "coverage/" in read(result, "frontend/.prettierignore").splitlines()
+    assert "/frontend/coverage/" in read(result, ".gitignore").splitlines()

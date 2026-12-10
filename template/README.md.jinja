@@ -152,15 +152,18 @@ Run from `frontend/`; CI runs the same:
 npm run lint
 npm run typecheck
 npm run format:check
-npm test
+npm test                 # with a 95% coverage floor
 npm run test:e2e
 ```
+
+Format with `npm run format`; add a shadcn/ui component with `npx shadcn add <name>`.
 {%     endif %}
 {% elif project_type == 'go' %}
 ### Running Tests
 ```bash
 go test -race ./...
 ```
+CI fails if coverage drops below 95%; check it with `go test -cover ./...`.
 
 ### Linting
 ```bash
