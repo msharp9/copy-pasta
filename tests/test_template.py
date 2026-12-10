@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -57,6 +58,7 @@ VITE_REACT_FILES = [
     "frontend/src/main.tsx",
     "frontend/vite.config.ts",
 ]
+DOCKER_FILES = ["Dockerfile", ".dockerignore", ".github/workflows/image.yml", "scripts/image-src.sh"]
 FRONTEND_FILES = {"none": [], "nextjs": NEXTJS_FILES, "vite-react": VITE_REACT_FILES}
 
 
@@ -156,14 +158,19 @@ def test_ci_scans_full_history_for_secrets(copie, project_type):
     assert " git /repo " in scan
 
 
-def test_ci_pins_actions_by_sha(copie):
-    for project_type in ["python", "go", "generic"]:
-        ci = read(copie.copy(extra_answers={"project_type": project_type}), ".github/workflows/ci.yml")
-        uses = [line.split("uses:")[1].strip() for line in ci.splitlines() if "uses:" in line]
-        assert uses
+@pytest.mark.parametrize(
+    "answers", [{"project_type": "python", "dockerfile": True}, {"project_type": "go"}, {"project_type": "generic"}]
+)
+def test_ci_pins_actions_by_sha(copie, answers):
+    workflows = sorted((copie.copy(extra_answers=answers).project_dir / ".github/workflows").glob("*.yml"))
+    assert workflows
+    for workflow in workflows:
+        text = workflow.read_text()
+        uses = [line.split("uses:")[1].strip() for line in text.splitlines() if "uses:" in line]
+        assert uses, workflow.name
         for ref in uses:
             sha = ref.split("@")[1].split()[0]
-            assert len(sha) == 40, f"{ref} is not pinned by SHA"
+            assert len(sha) == 40, f"{workflow.name}: {ref} is not pinned by SHA"
 
 
 def test_can_be_named_anything(copie):
@@ -620,9 +627,12 @@ def test_dockerfile_only_when_opted_in(copie):
     default = copie.copy()
     opted_in = copie.copy(extra_answers={"dockerfile": True})
 
-    for path in ["Dockerfile", ".dockerignore"]:
+    for path in DOCKER_FILES:
         assert not (default.project_dir / path).exists()
         assert (opted_in.project_dir / path).exists()
+    assert os.access(opted_in.project_dir / "scripts/image-src.sh", os.X_OK)
+    assert "shellcheck" not in read(default, "prek.toml")
+    assert "shellcheck" in read(opted_in, "prek.toml")
     assert "docker" not in read(default, ".github/dependabot.yml")
     assert 'package-ecosystem: "docker"' in read(opted_in, ".github/dependabot.yml")
 
@@ -646,7 +656,7 @@ def test_dockerfile_question_is_python_only(copie, project_type):
 
     assert result.exit_code == 0
     assert "dockerfile" not in result.answers
-    for path in ["Dockerfile", ".dockerignore"]:
+    for path in DOCKER_FILES:
         assert not (result.project_dir / path).exists()
     assert "docker" not in read(result, ".github/dependabot.yml")
 
@@ -657,6 +667,15 @@ def test_dockerfile_docs_tell_the_user_to_lock(copie):
     assert "uv lock" in read(result, "README.md")
     assert "uv.lock" not in read(result, ".gitignore")
     assert "uv lock" not in read(copie.copy(), "README.md")
+
+
+def test_image_workflow_is_documented_in_the_readme_only(copie):
+    opted_in = copie.copy(extra_answers={"dockerfile": True})
+    default = copie.copy()
+
+    assert "ghcr.io/<owner>/<repo>" in read(opted_in, "README.md")
+    assert "ghcr.io" not in read(default, "README.md")
+    assert read(opted_in, "AGENTS.md") == read(default, "AGENTS.md")
 
 
 @pytest.mark.parametrize(
@@ -678,3 +697,81 @@ def test_agents_md_treats_api_docs_as_documentation(copie, answers, expected, ab
     assert expected in agents
     assert absent not in agents
     assert "No comments in code" in agents
+
+
+def image_inputs(project):
+    script = (project / "scripts/image-src.sh").read_text()
+    return re.search(r"^INPUTS=\((.*)\)$", script, re.MULTILINE).group(1).split()
+
+
+def image_src(project, rev="HEAD"):
+    return subprocess.run(
+        ["scripts/image-src.sh", rev], cwd=project, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+@pytest.mark.parametrize("answers", [{}, {"backend": "fastapi", "frontend": "vite-react"}])
+def test_image_src_hashes_every_dockerfile_copy(copie, answers):
+    result = copie.copy(extra_answers={"dockerfile": True, **answers})
+    inputs = image_inputs(result.project_dir)
+
+    copies = [line.split()[1:] for line in read(result, "Dockerfile").splitlines() if line.startswith("COPY ")]
+    sources = [src for args in copies if not args[0].startswith("--from=") for src in args[:-1] if src[:2] != "--"]
+    assert sources
+    for source in sources:
+        assert source in inputs, f"the Dockerfile copies {source}, which scripts/image-src.sh doesn't hash"
+    assert {"Dockerfile", ".dockerignore", "scripts/image-src.sh"} <= set(inputs)
+
+
+def test_image_workflow_triggers_on_exactly_the_inputs(copie):
+    result = copie.copy(extra_answers={"dockerfile": True})
+    triggers = yaml.safe_load(read(result, ".github/workflows/image.yml"))["on"]
+
+    inputs = [
+        f"{path}/**" if (result.project_dir / path).is_dir() else path for path in image_inputs(result.project_dir)
+    ]
+    assert triggers["pull_request"]["paths"] == [*inputs, ".github/workflows/image.yml"]
+    assert triggers["push"]["paths"] == triggers["pull_request"]["paths"]
+
+
+def test_image_workflow_pushes_only_from_main(copie):
+    workflow = yaml.safe_load(read(copie.copy(extra_answers={"dockerfile": True}), ".github/workflows/image.yml"))
+    jobs = workflow["jobs"]
+
+    assert workflow["permissions"] == {"contents": "read"}
+    assert "permissions" not in jobs["build"]
+    assert jobs["build"]["if"] == "github.event_name == 'pull_request'"
+    assert "docker push" not in str(jobs["build"])
+    assert jobs["publish"]["permissions"] == {"contents": "read", "packages": "write"}
+    assert jobs["publish"]["if"] == "github.event_name != 'pull_request' && github.ref == 'refs/heads/main'"
+    plan = jobs["build"]["steps"][1]["run"]
+    assert "HEAD^1" in plan
+    assert "::warning::" in plan
+
+
+def test_image_src_changes_only_with_inputs(copie):
+    project = copie.copy(extra_answers={"dockerfile": True}).project_dir
+    git("init", "-q", cwd=project)
+    commit_all("copy", cwd=project)
+    without_lock = image_src(project)
+    (project / "uv.lock").write_text("version = 1\n")
+    commit_all("lock", cwd=project)
+    locked = image_src(project)
+
+    assert re.fullmatch(r"src-[0-9a-f]{12}", locked)
+    assert locked != without_lock
+    assert image_src(project, "HEAD~1") == without_lock
+
+    (project / "README.md").write_text("changed\n")
+    (project / "tests/test_main.py").write_text("changed\n")
+    commit_all("docs and tests", cwd=project)
+    assert image_src(project) == locked
+
+    (project / "src/main.py").write_text("changed\n")
+    assert image_src(project) == locked, "the working tree isn't committed"
+    commit_all("src", cwd=project)
+    assert image_src(project) != locked
+
+    invalid = subprocess.run(["scripts/image-src.sh", "nope"], check=False, cwd=project, capture_output=True, text=True)
+    assert invalid.returncode != 0
+    assert invalid.stdout == ""
