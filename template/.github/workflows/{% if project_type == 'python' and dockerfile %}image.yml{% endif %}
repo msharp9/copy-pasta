@@ -28,7 +28,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: image-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  group: image-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -97,11 +97,12 @@ jobs:
           echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           echo "| Image | Pin |" >> "$GITHUB_STEP_SUMMARY"
           echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
-          # A failed lookup (the registry unreachable) reads as missing: the image is rebuilt and
-          # pushed again, which is harmless.
-          if docker buildx imagetools inspect "$src" >/dev/null 2>&1; then
+          # Any failed lookup reads as missing, since registries word "not found" differently: the
+          # image is rebuilt and pushed again. An auth failure still fails the push.
+          if lookup=$(docker buildx imagetools inspect "$src" 2>&1); then
             status="unchanged, not rebuilt"
           else
+            echo "$src not found: $lookup"
             docker build \
               --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
               --label "org.opencontainers.image.revision=$GITHUB_SHA" \
