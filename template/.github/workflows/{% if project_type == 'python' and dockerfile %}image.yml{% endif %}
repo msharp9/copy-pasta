@@ -1,0 +1,116 @@
+---
+# Builds the Dockerfile's image, and on main publishes it to ghcr.io/<owner>/<repo>.
+#
+# Each image is tagged with its commit and with its src tag (scripts/image-src.sh): a hash of every
+# build input. A run on main publishes only when the registry lacks that src tag, so a change
+# outside the inputs, or to this workflow alone, never rebuilds. That check also catches up a run
+# GitHub dropped from the concurrency group. A pull request builds, without pushing, only when its
+# src tag differs from the main it was merged with, or when it changes this workflow.
+name: Image
+
+"on":
+  pull_request:
+    branches: [main]
+    paths: &inputs
+      - Dockerfile
+      - .dockerignore
+      - pyproject.toml
+      - uv.lock
+      - src/**
+      - scripts/image-src.sh
+      - .github/workflows/image.yml
+  push:
+    branches: [main]
+    paths: *inputs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build if changed
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Plan
+        id: plan
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # The checkout is the PR's merge commit, so its first parent is the main this run merged
+          # it with. base.sha is main as of the PR's last push: anything merged since would count
+          # as this PR's change.
+          if git rev-parse --quiet --verify HEAD^2 >/dev/null; then
+            base=$(git rev-parse HEAD^1)
+          else
+            base=$PR_BASE
+            echo "::warning::not the PR's merge commit; comparing with base.sha $base, so main's newer changes count"
+          fi
+          echo "Comparing with $base"
+          head_src=$(scripts/image-src.sh HEAD)
+          base_src=$(scripts/image-src.sh "$base")
+          if ! git diff --quiet "$base" HEAD -- .github/workflows/image.yml; then
+            echo "Building: this PR changes the image workflow"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          elif [ "$head_src" != "$base_src" ]; then
+            echo "Building: src tag $base_src -> $head_src"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Not building: src tag $head_src is unchanged"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build
+        if: steps.plan.outputs.build == 'true'
+        run: docker build --tag image:pr .
+
+  publish:
+    name: Publish if new
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write  # push to ghcr.io/<owner>/<repo>
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and push unless the src tag is published
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          repo=ghcr.io/${GITHUB_REPOSITORY,,}
+          src=$repo:$(scripts/image-src.sh HEAD)
+          sha=$repo:$(git rev-parse --short=12 HEAD)
+          echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          echo "| Image | Pin |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          # Any failed lookup reads as missing, since registries word "not found" differently: the
+          # image is rebuilt and pushed again. An auth failure still fails the push.
+          if lookup=$(docker buildx imagetools inspect "$src" 2>&1); then
+            status="unchanged, not rebuilt"
+          else
+            echo "$src not found: $lookup"
+            docker build \
+              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --tag "$sha" --tag "$src" .
+            docker push "$sha"
+            docker push "$src"
+            status="published"
+          fi
+          digest=$(docker buildx imagetools inspect "$src" --format '{{json .Manifest}}' | jq -r .digest)
+          echo "Pin ($status): $src@$digest"
+          echo "| ${GITHUB_REPOSITORY,,} ($status) | \`$src@$digest\` |" >> "$GITHUB_STEP_SUMMARY"
