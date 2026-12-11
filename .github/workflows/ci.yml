@@ -44,7 +44,7 @@ jobs:
       - name: Run tests
         run: |
           uv run pytest
-          PYTHONPATH=test_template uv run pytest test_template/tests
+          uv run --directory test_template --group dev pytest
           uv run --directory test_web --group dev pytest
           uv run --directory test_spa --group dev pytest
 

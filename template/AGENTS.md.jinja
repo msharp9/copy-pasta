@@ -24,8 +24,8 @@
 - **Tests run in parallel** (pytest-xdist), so keep each one independent and write files under
   `tmp_path`, never into the checkout. `uv run pytest -n 0` runs them serially, e.g. with `--pdb`.
 {% elif project_type == 'go' %}
-- **Tests run in parallel**: call `t.Parallel()` in every test and subtest, and write files under
-  `t.TempDir()`, never into the checkout.
+- **Tests run in parallel**: call `t.Parallel()` in each test and subtest unless it uses `t.Setenv` or
+  `t.Chdir`, and write files under `t.TempDir()`, never into the checkout.
 {% endif %}
 - **Pin third-party code by commit SHA** with the version in a trailing comment; update prek revs with
   `uvx prek autoupdate --freeze`.
