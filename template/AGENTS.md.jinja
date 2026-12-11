@@ -20,6 +20,13 @@
 {% else %}
 - **API docs in the language's own format are documentation, not comments**: write them for its doc tool.
 {% endif %}
+{% if project_type == 'python' %}
+- **Tests run in parallel** (pytest-xdist), so keep each one independent and write files under
+  `tmp_path`, never into the checkout. `uv run pytest -n 0` runs them serially, e.g. with `--pdb`.
+{% elif project_type == 'go' %}
+- **Tests run in parallel**: call `t.Parallel()` in each test and subtest unless it uses `t.Setenv` or
+  `t.Chdir`, and write files under `t.TempDir()`, never into the checkout.
+{% endif %}
 - **Pin third-party code by commit SHA** with the version in a trailing comment; update prek revs with
   `uvx prek autoupdate --freeze`.
 - **Keep notes in {{ 'beads' if use_beads else 'the issue tracker' }}, not docs.** Docs are for users.

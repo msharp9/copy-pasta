@@ -2,12 +2,12 @@
 
 Project template using copier as the engine. Pick a project type when you copy it:
 
-- `python`: uv, ruff, pytest with a 95% coverage floor. Two optional add-ons:
+- `python`: uv, ruff, pytest (parallel, with pytest-xdist) with a 95% coverage floor. Two optional add-ons:
   - `backend: fastapi`: a FastAPI app in `src/api.py` with a tested `/health` route.
   - `frontend: nextjs`: a Next.js app in `frontend/` (React, Tailwind, shadcn/ui, ESLint, Prettier,
-    Vitest with a 95% coverage floor, Playwright, npm) with its own CI job, Dependabot entry and Node version in `.nvmrc`. No lockfile is shipped, like
+    Vitest with a 95% coverage floor, Playwright, npm) with its own CI jobs, Dependabot entry and Node version in `.nvmrc`. No lockfile is shipped, like
     `uv.lock`: run `npm install` in `frontend/` and commit `package-lock.json` before the first push.
-  - `frontend: vite-react`: a Vite React SPA in `frontend/` with the same tooling, CI job, Dependabot
+  - `frontend: vite-react`: a Vite React SPA in `frontend/` with the same tooling, CI jobs, Dependabot
     entry and `.nvmrc`. With `backend: fastapi` the FastAPI app serves the built `frontend/dist` at `/`
     and the dev server proxies `/api` and `/health` to it; without a backend the build is a static site.
 - `go`: a module (`go.mod` named by the `go_module` answer, default `github.com/msharp9/<name>`) with a
@@ -16,7 +16,8 @@ Project template using copier as the engine. Pick a project type when you copy i
 - `generic`: no language scaffold.
 
 Every project gets an `AGENTS.md` with shared agent conventions, SHA-pinned CI, zizmor, Dependabot and
-the same git hooks locally and in CI. Run `uvx copier update` to pull in later changes.
+the same git hooks locally and in CI. CI runs the hooks and each test suite as separate jobs, in
+parallel, and prek runs its read-only hooks concurrently. Run `uvx copier update` to pull in later changes.
 
 
 ## Usage

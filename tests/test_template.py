@@ -141,6 +141,40 @@ def test_prek_config(copie, project_type):
     assert "pre-commit" not in read(result, "README.md")
 
 
+@pytest.mark.parametrize("project_type", ["python", "go", "generic"])
+def test_prek_fixers_run_alone_before_checks_together(copie, project_type):
+    config = tomllib.loads(read(copie.copy(extra_answers={"project_type": project_type}), "prek.toml"))
+    priorities = {hook["id"]: hook["priority"] for repo in config["repos"] for hook in repo["hooks"]}
+    fixers = {"end-of-file-fixer", "ruff-format"} & priorities.keys()
+
+    assert sorted(priorities[fixer] for fixer in fixers) == list(range(len(fixers)))
+    assert {priorities[hook] for hook in priorities.keys() - fixers} == {10}
+
+
+@pytest.mark.parametrize(
+    ("project_type", "jobs"),
+    [
+        ("python", {"prek", "pytest", "secrets"}),
+        ("go", {"prek", "go-test", "go-lint", "secrets"}),
+        ("generic", {"prek", "secrets"}),
+    ],
+)
+def test_ci_runs_checks_as_parallel_jobs(copie, project_type, jobs):
+    ci = yaml.safe_load(read(copie.copy(extra_answers={"project_type": project_type}), ".github/workflows/ci.yml"))
+
+    assert ci["jobs"].keys() == jobs
+    assert not any("needs" in job for job in ci["jobs"].values())
+    prek_env = ci["jobs"]["prek"]["steps"][-1].get("env", {})
+    assert prek_env == ({"SKIP": "pytest"} if project_type == "python" else {})
+
+
+def test_python_tests_run_in_parallel(copie):
+    pyproject = tomllib.loads(read(copie.copy(), "pyproject.toml"))
+
+    assert any(dep.startswith("pytest-xdist") for dep in pyproject["dependency-groups"]["dev"])
+    assert pyproject["tool"]["pytest"]["ini_options"]["addopts"].startswith("-n auto ")
+
+
 def test_prek_skips_beads_only_when_used(copie):
     with_beads = tomllib.loads(read(copie.copy(extra_answers={"use_beads": True}), "prek.toml"))
     without = tomllib.loads(read(copie.copy(), "prek.toml"))
@@ -459,7 +493,8 @@ def test_backend_and_frontend_combinations(copie, backend, frontend):
         for path in paths:
             assert (result.project_dir / path).exists() == (frontend == choice), path
     assert ("fastapi" in read(result, "pyproject.toml")) == (backend == "fastapi")
-    assert ("frontend:" in read(result, ".github/workflows/ci.yml")) == has_frontend
+    jobs = yaml.safe_load(read(result, ".github/workflows/ci.yml"))["jobs"]
+    assert ({"frontend-check", "frontend-test", "frontend-e2e"} <= jobs.keys()) == has_frontend
     assert ('"npm"' in read(result, ".github/dependabot.yml")) == has_frontend
     assert ('"eslint-config-next"' in read(result, ".github/dependabot.yml")) == (frontend == "nextjs")
     assert ('"@vitejs/plugin-react"' in read(result, ".github/dependabot.yml")) == (frontend == "vite-react")
@@ -810,7 +845,7 @@ def test_image_src_changes_only_with_inputs(copie):
 
 def test_go_ci_enforces_the_coverage_floor(copie):
     ci = yaml.safe_load(read(copie.copy(extra_answers={"project_type": "go"}), ".github/workflows/ci.yml"))
-    test = next(step["run"] for step in ci["jobs"]["go"]["steps"] if "go test" in step.get("run", ""))
+    test = next(step["run"] for step in ci["jobs"]["go-test"]["steps"] if "go test" in step.get("run", ""))
 
     assert "-coverprofile=coverage.out" in test
     gate = next(line.strip() for line in test.splitlines() if line.strip().startswith("go tool cover"))
