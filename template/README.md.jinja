@@ -129,9 +129,10 @@ Re-run `bd hooks install` after any `uvx prek install`: prek rewrites the hook a
 
 {% if project_type == 'python' %}
 ### Running Tests
-Run the test suite using `pytest`. This will also check that code coverage is at least 95%.
+Run the test suite using `pytest`, in parallel (pytest-xdist). This will also check that code coverage is at least 95%.
 ```bash
 uv run pytest
+uv run pytest -n 0   # serially, e.g. with --pdb
 ```
 
 ### Linting and Formatting
