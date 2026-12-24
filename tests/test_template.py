@@ -119,6 +119,10 @@ def test_shared_conventions(copie, project_type):
 
     for convention in ["commit SHA", ".worktrees/<branch>", "No comments in code", "write-adr", "review-pr"]:
         assert convention in agents
+    rules = " ".join(agents.split())
+    assert "Use “you” in chat" in rules
+    assert "Keep the requester's name out of code, comments, docs, commits, PRs, and issues." in rules
+    assert "Refer to them by role when needed and pass this preference on when delegating writing." in rules
     assert ".DS_Store" in read(result, ".gitignore")
     assert ".worktrees/" in read(result, ".gitignore").splitlines()
     assert "zizmor" in read(result, "prek.toml")
