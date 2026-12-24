@@ -31,12 +31,15 @@ jobs:
           uv run copier copy --defaults --vcs-ref=HEAD --data backend=fastapi --data frontend=nextjs . test_web
           uv run copier copy --defaults --vcs-ref=HEAD --data backend=fastapi --data frontend=vite-react . test_spa
           uv run copier copy --defaults --vcs-ref=HEAD --data dockerfile=true . test_docker
+          uv run copier copy --defaults --vcs-ref=HEAD --data self_hosted=true --data dockerfile=true \
+            --data image_push_workflow=example-owner/example-workflows/.github/workflows/push-image.yml@main . test_selfhosted
       - name: Lint code
         run: |
           uv run j2lint template --ignore S6
           uv run yamllint . --no-warnings
           uv run zizmor .github test_template/.github test_generic/.github test_go/.github test_web/.github \
             test_spa/.github test_docker/.github
+          uv run zizmor --config test_selfhosted/.github/zizmor.yml test_selfhosted/.github
       - name: Run Format and Lint Checks
         run: |
           uv run ruff check .
@@ -125,12 +128,15 @@ jobs:
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           uv sync
           uv run copier copy --defaults --vcs-ref=HEAD --data dockerfile=true . test_docker
-      - name: Lint the generated project's workflows and scripts
-        working-directory: test_docker
+          uv run copier copy --defaults --vcs-ref=HEAD --data self_hosted=true --data dockerfile=true \
+            --data image_push_workflow=example-owner/example-workflows/.github/workflows/push-image.yml@main . test_selfhosted
+      - name: Lint the generated projects' workflows and scripts
         run: |
-          git init -q
-          git add -A
-          uvx prek run --all-files actionlint shellcheck
+          for project in test_docker test_selfhosted; do
+            git -C "$project" init -q
+            git -C "$project" add -A
+            (cd "$project" && uvx prek run --all-files actionlint shellcheck)
+          done
       - name: Build and run the generated image
         working-directory: test_docker
         run: |

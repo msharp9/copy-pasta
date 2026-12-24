@@ -1,0 +1,9 @@
+---
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        "*": hash-pin
+{% if shared_image_push and image_push_workflow %}
+        "{{ image_push_workflow.split('/')[:2] | join('/') }}/*": ref-pin
+{% endif %}

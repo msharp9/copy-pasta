@@ -80,6 +80,39 @@ dockerfile:
   when: "{{ project_type == 'python' }}"
   help: Add a multi-stage Dockerfile (uv, digest-pinned base images, non-root user) and a .dockerignore?
 
+self_hosted:
+  type: bool
+  default: false
+  help: Run CI on your own self-hosted runners and publish images through your shared push workflow?
+
+shared_image_push:
+  type: bool
+  default: "{{ project_type == 'python' and dockerfile and self_hosted }}"
+  when: false
+  validator: >-
+    {% if shared_image_push != (project_type == 'python' and dockerfile and self_hosted) %}
+    shared_image_push is derived from project_type, dockerfile and self_hosted; do not set it
+    {% endif %}
+
+image_push_workflow:
+  type: str
+  default: ""
+  when: "{{ shared_image_push }}"
+  help: Your reusable image push workflow, as owner/repo/.github/workflows/file.yml@ref
+  validator: >-
+    {% if not image_push_workflow | regex_search('\\A[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+/[.]github/workflows/[A-Za-z0-9._-]+[.]ya?ml@[A-Za-z0-9._/-]+\\Z') %}
+    image_push_workflow must look like owner/repo/.github/workflows/file.yml@ref
+    {% endif %}
+
+image_name:
+  type: str
+  default: "{{ name | lower | regex_replace('[^a-z0-9]+', '-') | trim('-') or 'app' }}"
+  when: false
+  validator: >-
+    {% if not image_name | regex_search('\\A[a-z0-9]+(-[a-z0-9]+)*\\Z') %}
+    image_name must be lowercase letters and digits separated by single hyphens
+    {% endif %}
+
 _message_after_copy: |
   {% if frontend != 'none' %}
   Generate the frontend lockfile and commit it before pushing; CI runs npm ci:
@@ -92,6 +125,17 @@ _message_after_copy: |
   {% if project_type == 'python' and dockerfile %}
   Run `uv lock` and commit uv.lock before `docker build`; the Dockerfile installs from the lock and fails without it.
   {% endif %}
+  {% if self_hosted %}
+  CI runs on GitHub's runners until you name your own; each variable is independent:
+    gh variable set CI_RUNNER --body <runner label>
+    gh variable set CI_RUNNER_DOCKER --body <label of runners with Docker and root>
+  On a public repository, pull requests from forks would then run on your runners: make the runners
+  refuse them or require approval for fork pull requests first.
+  {% if shared_image_push %}
+  Whoever can change {{ image_push_workflow.split('@')[1] }} in {{ image_push_workflow.split('/')[:2] | join('/') }} can publish images under your name: protect it.
+  {% endif %}
+  Details: https://github.com/msharp9/copy-pasta#self-hosted-platform
+  {% endif %}
 
 _message_after_update: |
   If this update replaced .pre-commit-config.yml with prek.toml, move any hooks you added there into
@@ -100,6 +144,18 @@ _message_after_update: |
   {% if frontend != 'none' %}
   If this update changed frontend/package.json, refresh the lockfile and commit it; CI runs npm ci:
     cd frontend && npm install
+  {% endif %}
+  {% if self_hosted %}
+  self_hosted is on. An update never adds the "Self-hosted platform" section to an existing README.md,
+  so if this update turned it on, read https://github.com/msharp9/copy-pasta#self-hosted-platform
+  CI runs on GitHub's runners until you name your own; each variable is independent:
+    gh variable set CI_RUNNER --body <runner label>
+    gh variable set CI_RUNNER_DOCKER --body <label of runners with Docker and root>
+  On a public repository, pull requests from forks would then run on your runners: make the runners
+  refuse them or require approval for fork pull requests first.
+  {% if shared_image_push %}
+  Whoever can change {{ image_push_workflow.split('@')[1] }} in {{ image_push_workflow.split('/')[:2] | join('/') }} can publish images under your name: protect it.
+  {% endif %}
   {% endif %}
 
 _exclude:

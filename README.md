@@ -103,6 +103,51 @@ run GitHub dropped. A PR builds without pushing, and only when its src tag diffe
 was merged with (the merge commit's first parent, not the PR event's stale `base.sha`) or when it
 changes the workflow.
 
+### Self-hosted platform
+
+Answer yes to `self_hosted` and every CI job's `runs-on` reads a repository variable, falling back
+to `ubuntu-latest` while it is unset: `CI_RUNNER` for ordinary jobs, `CI_RUNNER_DOCKER` for jobs
+that need a Docker daemon or root (the secret scan, image builds, Playwright's browser install).
+A new project therefore starts on GitHub's runners, and moves when you set a variable:
+
+```bash
+gh variable set CI_RUNNER --body <runner label>
+gh variable set CI_RUNNER_DOCKER --body <runner label>
+```
+
+The fallback applies only while a variable is unset: one that names runners which are offline, or
+which refuse the repository, leaves jobs queued or failing. Deleting the variable returns new runs
+to GitHub's runners. It's off by default, and the generated files are unchanged when it is off.
+
+**On a public repository, pull requests from forks would run on your runners.** Set a variable
+there only if the runners refuse fork pull requests, or the repository requires approval for all
+outside collaborators' workflow runs and you read each change before approving.
+
+With `dockerfile` as well, the project asks for `image_push_workflow`: your own reusable workflow
+that builds and pushes an image, as `owner/repo/.github/workflows/file.yml@ref`. `image.yml` then
+replaces its ghcr publish job with a call to that workflow on every push to main, with
+`contents: read` and `id-token: write` and no secrets, so the registry login stays in the shared
+workflow. The call passes `image` (the project name, lowercased, with other characters as `-`),
+`context`, `dockerfile` and `platforms` (`linux/amd64,linux/arm64`); the shared workflow is
+expected to tag the image with the full commit SHA. Every push publishes, with no path filter, so
+that a deploy tool can resolve `<image>:<commit sha>` for any commit. Pull requests still build
+only when the image's inputs change.
+
+That call is the one `uses:` the template does not pin by commit SHA. The generated
+`.github/zizmor.yml` allows a branch or tag reference for that one `owner/repo` and keeps
+`hash-pin` for everything else. Whoever can change that ref can publish images under your name,
+so protect it.
+
+The project also gets `deploy/doorstep-app.yaml`: one `apps` entry for doorstep, a deployment
+engine for Argo CD, with placeholders in capitals, to paste into your GitOps repository's doorstep
+configuration. Go projects get the runner variables only;
+they have no Dockerfile yet.
+
+To opt in an existing project, run `uvx copier update --data self_hosted=true`, adding
+`--data image_push_workflow=...` when it has a Dockerfile. An update leaves the project's existing
+`README.md` alone, so it gains no "Self-hosted platform" section; the update prints the runner
+commands and the warnings above instead.
+
 ## Development
 
 ### Starter code versus configuration
