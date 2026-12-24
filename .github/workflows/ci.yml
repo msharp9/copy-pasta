@@ -38,7 +38,8 @@ jobs:
           uv run j2lint template --ignore S6
           uv run yamllint . --no-warnings
           uv run zizmor .github test_template/.github test_generic/.github test_go/.github test_web/.github \
-            test_spa/.github test_docker/.github test_selfhosted/.github
+            test_spa/.github test_docker/.github
+          uv run zizmor --config test_selfhosted/.github/zizmor.yml test_selfhosted/.github
       - name: Run Format and Lint Checks
         run: |
           uv run ruff check .
