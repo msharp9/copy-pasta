@@ -454,6 +454,28 @@ def test_update_turns_on_the_self_hosted_platform(tmp_path):
     assert "ghcr.io" not in image
     assert "ref-pin" in (dst / ".github/zizmor.yml").read_text()
     assert (dst / "deploy/doorstep-app.yaml").exists()
+    assert "Self-hosted platform" not in (dst / "README.md").read_text()
+
+
+def test_update_message_repeats_the_self_hosted_warnings_the_existing_readme_lacks():
+    copier_yml = yaml.safe_load((TEMPLATE / "copier.yml").read_text())
+    env = Environment(**{key: value for key, value in copier_yml["_envops"].items() if key != "keep_trailing_newline"})
+    template = env.from_string(copier_yml["_message_after_update"])
+    fork_warning = "pull requests from forks would then run on your runners"
+    ref_warning = "Whoever can change main in example-owner/example-workflows can publish images under your name"
+
+    off = template.render(frontend="none", self_hosted=False, shared_image_push=False)
+    runners = template.render(frontend="none", self_hosted=True, shared_image_push=False)
+    images = template.render(
+        frontend="none", self_hosted=True, shared_image_push=True, image_push_workflow=PUSH_WORKFLOW
+    )
+
+    assert "CI_RUNNER" not in off and fork_warning not in off
+    assert "gh variable set CI_RUNNER --body" in runners
+    assert "gh variable set CI_RUNNER_DOCKER --body" in runners
+    assert fork_warning in runners and ref_warning not in runners
+    assert "https://github.com/msharp9/copy-pasta#self-hosted-platform" in runners
+    assert fork_warning in images and ref_warning in images
 
 
 def without_update_excludes(copier_yml):
@@ -1162,4 +1184,5 @@ def test_copy_message_warns_about_fork_pull_requests_only_when_self_hosted():
     message = template.render(**answers, self_hosted=True)
     assert "gh variable set CI_RUNNER --body" in message
     assert "pull requests from forks would then run on your runners" in message
+    assert "can publish images" not in message
     assert template.render(**answers, self_hosted=False).strip() == ""

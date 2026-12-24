@@ -144,7 +144,9 @@ configuration. Go projects get the runner variables only;
 they have no Dockerfile yet.
 
 To opt in an existing project, run `uvx copier update --data self_hosted=true`, adding
-`--data image_push_workflow=...` when it has a Dockerfile.
+`--data image_push_workflow=...` when it has a Dockerfile. An update leaves the project's existing
+`README.md` alone, so it gains no "Self-hosted platform" section; the update prints the runner
+commands and the warnings above instead.
 
 ## Development
 

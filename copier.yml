@@ -122,7 +122,11 @@ _message_after_copy: |
     gh variable set CI_RUNNER --body <runner label>
     gh variable set CI_RUNNER_DOCKER --body <label of runners with Docker and root>
   On a public repository, pull requests from forks would then run on your runners: make the runners
-  refuse them or require approval for fork pull requests first. See README.md, "Self-hosted platform".
+  refuse them or require approval for fork pull requests first.
+  {% if shared_image_push %}
+  Whoever can change {{ image_push_workflow.split('@')[1] }} in {{ image_push_workflow.split('/')[:2] | join('/') }} can publish images under your name: protect it.
+  {% endif %}
+  Details: https://github.com/msharp9/copy-pasta#self-hosted-platform
   {% endif %}
 
 _message_after_update: |
@@ -132,6 +136,18 @@ _message_after_update: |
   {% if frontend != 'none' %}
   If this update changed frontend/package.json, refresh the lockfile and commit it; CI runs npm ci:
     cd frontend && npm install
+  {% endif %}
+  {% if self_hosted %}
+  self_hosted is on. An update never adds the "Self-hosted platform" section to an existing README.md,
+  so if this update turned it on, read https://github.com/msharp9/copy-pasta#self-hosted-platform
+  CI runs on GitHub's runners until you name your own; each variable is independent:
+    gh variable set CI_RUNNER --body <runner label>
+    gh variable set CI_RUNNER_DOCKER --body <label of runners with Docker and root>
+  On a public repository, pull requests from forks would then run on your runners: make the runners
+  refuse them or require approval for fork pull requests first.
+  {% if shared_image_push %}
+  Whoever can change {{ image_push_workflow.split('@')[1] }} in {{ image_push_workflow.split('/')[:2] | join('/') }} can publish images under your name: protect it.
+  {% endif %}
   {% endif %}
 
 _exclude:
