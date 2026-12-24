@@ -94,10 +94,63 @@ docker build -t {{ name }} .
 docker run --rm {{ name }}
 ```
 
+{%     if shared_image_push %}
+CI builds the image when a PR changes it. Every push to main publishes it for `linux/amd64` and
+`linux/arm64` through the shared push workflow, tagged with the full commit SHA
+([Self-hosted platform](#self-hosted-platform)).
+{%     else %}
 CI builds the image when a PR changes it and publishes it to the GitHub Container Registry
 (`ghcr.io/<owner>/<repo>`) from main, skipping any build whose inputs are already published. Each
 run's summary prints the `image@sha256:...` pin to deploy. A new package is private; change that
 in its package settings if it should be public.
+{%     endif %}
+
+{% endif %}
+{% if self_hosted %}
+## Self-hosted platform
+
+### Runners
+
+CI runs on GitHub's runners until a repository variable names your own:
+
+```bash
+gh variable set CI_RUNNER --body <runner label>
+gh variable set CI_RUNNER_DOCKER --body <runner label>
+```
+
+`CI_RUNNER` is for ordinary jobs and `CI_RUNNER_DOCKER` for the jobs that need a Docker daemon or
+root (the secret scan, image builds, Playwright's browser install). Each is independent: leave one
+unset and its jobs stay on GitHub's runners.
+
+- The fallback applies only while the variable is unset. A variable that names runners which are
+  offline, or which refuse this repository, leaves jobs queued or failing; they do not move to
+  GitHub's runners.
+- `gh variable delete CI_RUNNER` (or `CI_RUNNER_DOCKER`) returns new runs to GitHub's runners.
+- On a public repository, a pull request from a fork runs its code on your runners. Before setting
+  a variable there, make the runners refuse fork pull requests, or set the repository's Actions
+  setting to require approval for all outside collaborators and approve each run only after
+  reading its changes.
+{%     if shared_image_push %}
+
+### Image publishing
+
+`.github/workflows/image.yml` publishes through the reusable workflow
+`{{ image_push_workflow }}`. That workflow holds the registry login: this repository stores no registry credential and passes
+no secrets, only an OIDC token (`id-token: write`) that proves which workflow is calling. The
+shared workflow fixes the tag to the full commit SHA, so this repository cannot choose or
+overwrite a tag.
+
+It is the one `uses:` not pinned by commit SHA; `.github/zizmor.yml` allows a branch or tag
+reference for `{{ image_push_workflow.split('/')[:2] | join('/') }}` and nothing else.
+Whoever can change `{{ image_push_workflow.split('@')[1] }}` in that repository can publish images
+under your name, so protect it: require pull requests and allow no bypass.
+
+### Deploying with doorstep
+
+`deploy/doorstep-app.yaml` holds one `apps` entry for doorstep, a deployment engine for Argo CD
+that pins each green commit's image digest in a GitOps repository. Replace the names in capitals and paste the entry into that
+repository's doorstep configuration. Nothing in this repository reads the file.
+{%     endif %}
 
 {% endif %}
 ## Contributing

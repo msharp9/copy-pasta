@@ -1,0 +1,89 @@
+{# j2lint: disable=jinja-variable-lower-case #}
+---
+# Builds the Dockerfile's image on pull requests, and on main publishes it through the shared push
+# workflow, which tags it with the full commit SHA.
+#
+# Every push to main publishes, with no path filter: a deploy tool that resolves <image>:<commit sha>
+# needs an image for each commit. A pull request builds, without pushing, only when its src tag
+# (scripts/image-src.sh, a hash of every build input) differs from the main it was merged with, or
+# when it changes this workflow.
+name: Image
+
+"on":
+  pull_request:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - pyproject.toml
+      - uv.lock
+      - src/**
+      - scripts/image-src.sh
+      - .github/workflows/image.yml
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: {{ "image-${{ github.event.pull_request.number || github.sha }}" }}
+  cancel-in-progress: {{ "${{ github.event_name == 'pull_request' }}" }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build if changed
+    if: github.event_name == 'pull_request'
+    runs-on: {{ "${{ vars.CI_RUNNER_DOCKER || 'ubuntu-latest' }}" }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Plan
+        id: plan
+        env:
+          PR_BASE: {{ "${{ github.event.pull_request.base.sha }}" }}
+        run: |
+          # The checkout is the PR's merge commit, so its first parent is the main this run merged
+          # it with. base.sha is main as of the PR's last push: anything merged since would count
+          # as this PR's change.
+          if git rev-parse --quiet --verify HEAD^2 >/dev/null; then
+            base=$(git rev-parse HEAD^1)
+          else
+            base=$PR_BASE
+            echo "::warning::not the PR's merge commit; comparing with base.sha $base, so main's newer changes count"
+          fi
+          echo "Comparing with $base"
+          head_src=$(scripts/image-src.sh HEAD)
+          base_src=$(scripts/image-src.sh "$base")
+          if ! git diff --quiet "$base" HEAD -- .github/workflows/image.yml; then
+            echo "Building: this PR changes the image workflow"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          elif [ "$head_src" != "$base_src" ]; then
+            echo "Building: src tag $base_src -> $head_src"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Not building: src tag $head_src is unchanged"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build
+        if: steps.plan.outputs.build == 'true'
+        run: docker build --tag image:pr .
+
+  publish:
+    name: Publish
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      id-token: write  # the shared workflow exchanges it for a registry login
+    uses: {{ image_push_workflow }}
+    with:
+      image: {{ image_name }}
+      context: .
+      dockerfile: Dockerfile
+      platforms: linux/amd64,linux/arm64

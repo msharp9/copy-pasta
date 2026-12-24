@@ -62,10 +62,29 @@ VITE_REACT_FILES = [
 ]
 DOCKER_FILES = ["Dockerfile", ".dockerignore", ".github/workflows/image.yml", "scripts/image-src.sh"]
 FRONTEND_FILES = {"none": [], "nextjs": NEXTJS_FILES, "vite-react": VITE_REACT_FILES}
+TEMPLATE = Path(__file__).parent.parent
+PUSH_WORKFLOW = "example-owner/example-workflows/.github/workflows/push-image.yml@main"
+SHARED_IMAGE_PUSH = {"self_hosted": True, "dockerfile": True, "image_push_workflow": PUSH_WORKFLOW}
+RUNNER = "${{ vars.CI_RUNNER || 'ubuntu-latest' }}"
+DOCKER_RUNNER = "${{ vars.CI_RUNNER_DOCKER || 'ubuntu-latest' }}"
+ZIZMOR_HASH_PIN_ONLY = """---
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        "*": hash-pin
+"""
 
 
 def read(result, path):
     return (result.project_dir / path).read_text()
+
+
+def workflows(result):
+    return {
+        path.name: yaml.safe_load(path.read_text())
+        for path in sorted((result.project_dir / ".github/workflows").glob("*.yml"))
+    }
 
 
 def test_template(copie):
@@ -199,18 +218,26 @@ def test_ci_scans_full_history_for_secrets(copie, project_type):
 
 
 @pytest.mark.parametrize(
-    "answers", [{"project_type": "python", "dockerfile": True}, {"project_type": "go"}, {"project_type": "generic"}]
+    ("answers", "unpinned"),
+    [
+        ({"project_type": "python", "dockerfile": True}, []),
+        ({"project_type": "go"}, []),
+        ({"project_type": "generic"}, []),
+        ({"project_type": "go", "self_hosted": True}, []),
+        ({"project_type": "python", "frontend": "nextjs", **SHARED_IMAGE_PUSH}, [PUSH_WORKFLOW]),
+    ],
 )
-def test_ci_pins_actions_by_sha(copie, answers):
-    workflows = sorted((copie.copy(extra_answers=answers).project_dir / ".github/workflows").glob("*.yml"))
-    assert workflows
-    for workflow in workflows:
+def test_ci_pins_actions_by_sha(copie, answers, unpinned):
+    paths = sorted((copie.copy(extra_answers=answers).project_dir / ".github/workflows").glob("*.yml"))
+    assert paths
+    not_by_sha = []
+    for workflow in paths:
         text = workflow.read_text()
         uses = [line.split("uses:")[1].strip() for line in text.splitlines() if "uses:" in line]
         assert uses, workflow.name
-        for ref in uses:
-            sha = ref.split("@")[1].split()[0]
-            assert len(sha) == 40, f"{workflow.name}: {ref} is not pinned by SHA"
+        not_by_sha += [ref for ref in uses if not re.fullmatch(r"[0-9a-f]{40}", ref.split("@")[1].split()[0])]
+
+    assert not_by_sha == unpinned
 
 
 def test_can_be_named_anything(copie):
@@ -334,7 +361,7 @@ def test_go_module_answer_flows_through(copie):
 def test_go_module_rejects_invalid_paths(tmp_path, go_module, error):
     with pytest.raises(ValueError, match=re.escape(error)):
         run_copy(
-            str(Path(__file__).parent.parent),
+            str(TEMPLATE),
             tmp_path / "project",
             data={"project_type": "go", "go_module": go_module},
             defaults=True,
@@ -367,7 +394,7 @@ def test_existing_readme_is_not_overwritten(copie, tmp_path):
     target.mkdir()
     (target / "README.md").write_text("mine\n")
 
-    run_copy(str(Path(__file__).parent.parent), target, data={"project_type": "go"}, defaults=True, vcs_ref="HEAD")
+    run_copy(str(TEMPLATE), target, data={"project_type": "go"}, defaults=True, vcs_ref="HEAD")
 
     assert (target / "README.md").read_text() == "mine\n"
 
@@ -383,7 +410,7 @@ def commit_all(message, cwd):
 
 def generated_project(tmp_path, data, v1_copier_yml=None):
     src = tmp_path / "src"
-    shutil.copytree(Path(__file__).parent.parent, src, ignore=shutil.ignore_patterns(".git", ".venv"))
+    shutil.copytree(TEMPLATE, src, ignore=shutil.ignore_patterns(".git", ".venv"))
     released = (src / "copier.yml").read_text()
     if v1_copier_yml:
         (src / "copier.yml").write_text(v1_copier_yml(released))
@@ -413,6 +440,20 @@ def test_update_delivers_template_changes(tmp_path):
     run_update(dst, defaults=True, overwrite=True)
 
     assert "New convention" in (dst / "AGENTS.md").read_text()
+
+
+def test_update_turns_on_the_self_hosted_platform(tmp_path):
+    _, dst = generated_project(tmp_path, {"dockerfile": True})
+    assert "ghcr.io" in (dst / ".github/workflows/image.yml").read_text()
+
+    run_update(dst, data=SHARED_IMAGE_PUSH, defaults=True, overwrite=True)
+
+    assert RUNNER in (dst / ".github/workflows/ci.yml").read_text()
+    image = (dst / ".github/workflows/image.yml").read_text()
+    assert f"uses: {PUSH_WORKFLOW}\n" in image
+    assert "ghcr.io" not in image
+    assert "ref-pin" in (dst / ".github/zizmor.yml").read_text()
+    assert (dst / "deploy/doorstep-app.yaml").exists()
 
 
 def without_update_excludes(copier_yml):
@@ -454,7 +495,7 @@ STARTER_CODE = {
     ],
 )
 def test_update_leaves_starter_code_alone(tmp_path, data, groups):
-    released = (Path(__file__).parent.parent / "copier.yml").read_text()
+    released = (TEMPLATE / "copier.yml").read_text()
     src, dst = generated_project(tmp_path, data, v1_copier_yml=without_update_excludes)
     starters = [path for group in groups for path in STARTER_CODE[group]]
     deleted, rewritten = starters[::2], starters[1::2]
@@ -605,7 +646,7 @@ def test_vite_react_without_backend_is_a_static_site(copie):
 def test_backend_and_frontend_need_python(tmp_path, project_type, answer):
     with pytest.raises(ValueError, match="needs project_type python"):
         run_copy(
-            str(Path(__file__).parent.parent),
+            str(TEMPLATE),
             tmp_path / "project",
             data={"project_type": project_type, **answer},
             defaults=True,
@@ -853,7 +894,7 @@ def test_go_ci_enforces_the_coverage_floor(copie):
 
     assert "-coverprofile=coverage.out" in test
     gate = next(line.strip() for line in test.splitlines() if line.strip().startswith("go tool cover"))
-    own_ci = (Path(__file__).parent.parent / ".github/workflows/ci.yml").read_text()
+    own_ci = (TEMPLATE / ".github/workflows/ci.yml").read_text()
     assert gate in own_ci, "the template's own go job must run the same coverage gate"
     awk = gate.split("awk ", 1)[1].strip("'")
     for total, passes in [("100.0%", True), ("95.0%", True), ("94.9%", False), ("80.0%", False)]:
@@ -884,9 +925,241 @@ def test_frontend_tests_enforce_the_coverage_floor(copie, frontend):
 
 @pytest.mark.parametrize("frontend", ["none", "nextjs"])
 def test_update_message_asks_for_a_fresh_lockfile_only_with_a_frontend(frontend):
-    copier_yml = yaml.safe_load((Path(__file__).parent.parent / "copier.yml").read_text())
+    copier_yml = yaml.safe_load((TEMPLATE / "copier.yml").read_text())
     env = Environment(**{key: value for key, value in copier_yml["_envops"].items() if key != "keep_trailing_newline"})
 
     message = env.from_string(copier_yml["_message_after_update"]).render(frontend=frontend)
 
     assert ("cd frontend && npm install" in message) == (frontend != "none")
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        {"project_type": "python"},
+        {"project_type": "python", "dockerfile": True},
+        {"project_type": "python", "frontend": "nextjs"},
+        {"project_type": "go"},
+        {"project_type": "generic"},
+    ],
+)
+def test_self_hosted_off_changes_nothing(copie, answers):
+    default = copie.copy(extra_answers=answers)
+    off = copie.copy(extra_answers={**answers, "self_hosted": False, "image_push_workflow": PUSH_WORKFLOW})
+
+    for result in (default, off):
+        files = [path for path in result.project_dir.rglob("*") if path.is_file()]
+        for path in files:
+            if path.name != ".copier-answers.yml":
+                assert "CI_RUNNER" not in path.read_text(), path
+                assert PUSH_WORKFLOW not in path.read_text(), path
+        assert result.answers["self_hosted"] is False
+        assert "image_push_workflow" not in result.answers
+        assert not (result.project_dir / "deploy").exists()
+        assert read(result, ".github/zizmor.yml") == ZIZMOR_HASH_PIN_ONLY
+        for workflow in workflows(result).values():
+            assert {job["runs-on"] for job in workflow["jobs"].values()} == {"ubuntu-latest"}
+    if answers.get("dockerfile"):
+        assert "docker login ghcr.io" in read(default, ".github/workflows/image.yml")
+    for path in [".github/workflows/ci.yml", ".github/workflows/image.yml", "README.md", "AGENTS.md", "prek.toml"]:
+        if (default.project_dir / path).exists():
+            assert read(off, path) == read(default, path), path
+
+
+@pytest.mark.parametrize(
+    ("answers", "docker_jobs"),
+    [
+        ({"project_type": "python"}, {"secrets"}),
+        ({"project_type": "python", "frontend": "vite-react"}, {"secrets", "frontend-e2e"}),
+        ({"project_type": "go"}, {"secrets"}),
+        ({"project_type": "generic"}, {"secrets"}),
+    ],
+)
+def test_self_hosted_runs_each_job_on_a_repository_variable(copie, answers, docker_jobs):
+    result = copie.copy(extra_answers={**answers, "self_hosted": True})
+    default = copie.copy(extra_answers=answers)
+    ci = read(result, ".github/workflows/ci.yml")
+
+    jobs = yaml.safe_load(ci)["jobs"]
+    assert {name: job["runs-on"] for name, job in jobs.items()} == {
+        name: DOCKER_RUNNER if name in docker_jobs else RUNNER for name in jobs
+    }
+    assert ci.replace(DOCKER_RUNNER, "ubuntu-latest").replace(RUNNER, "ubuntu-latest") == read(
+        default, ".github/workflows/ci.yml"
+    )
+    assert read(result, ".github/zizmor.yml") == ZIZMOR_HASH_PIN_ONLY
+    assert not (result.project_dir / "deploy").exists()
+    assert read(result, "AGENTS.md") == read(default, "AGENTS.md")
+
+
+@pytest.mark.parametrize("project_type", ["python", "go", "generic"])
+def test_self_hosted_readme_says_when_runs_leave_github_runners(copie, project_type):
+    readme = " ".join(
+        read(copie.copy(extra_answers={"project_type": project_type, "self_hosted": True}), "README.md").split()
+    )
+
+    for command in ["gh variable set CI_RUNNER ", "gh variable set CI_RUNNER_DOCKER ", "gh variable delete CI_RUNNER"]:
+        assert command in readme
+    assert "The fallback applies only while the variable is unset." in readme
+    assert "On a public repository, a pull request from a fork runs its code on your runners." in readme
+    assert "Image publishing" not in readme
+    assert "doorstep" not in readme
+
+
+def test_shared_image_push_calls_only_the_shared_workflow(copie):
+    result = copie.copy(extra_answers=SHARED_IMAGE_PUSH)
+    workflow = workflows(result)["image.yml"]
+    publish = workflow["jobs"]["publish"]
+
+    assert workflow["permissions"] == {"contents": "read"}
+    assert publish == {
+        "name": "Publish",
+        "if": "github.event_name == 'push' && github.ref == 'refs/heads/main'",
+        "permissions": {"contents": "read", "id-token": "write"},
+        "uses": PUSH_WORKFLOW,
+        "with": {
+            "image": "default-name",
+            "context": ".",
+            "dockerfile": "Dockerfile",
+            "platforms": "linux/amd64,linux/arm64",
+        },
+    }
+    text = read(result, ".github/workflows/image.yml")
+    for absent in ["docker login", "docker push", "packages", "secrets", "ghcr.io", "workflow_dispatch"]:
+        assert absent not in text, absent
+    for path in DOCKER_FILES:
+        assert (result.project_dir / path).exists(), path
+
+
+def test_shared_image_push_builds_pull_requests_like_the_ghcr_workflow(copie):
+    shared = copie.copy(extra_answers=SHARED_IMAGE_PUSH)
+    ghcr = copie.copy(extra_answers={"dockerfile": True})
+    workflow, ghcr_workflow = (workflows(result)["image.yml"] for result in (shared, ghcr))
+
+    build = workflow["jobs"]["build"]
+    assert build.pop("runs-on") == DOCKER_RUNNER
+    assert ghcr_workflow["jobs"]["build"].pop("runs-on") == "ubuntu-latest"
+    assert build == ghcr_workflow["jobs"]["build"]
+    assert "permissions" not in build
+    assert workflow["on"]["pull_request"] == ghcr_workflow["on"]["pull_request"]
+    assert workflow["on"]["push"] == {"branches": ["main"]}
+    assert workflow["concurrency"]["group"] == "image-${{ github.event.pull_request.number || github.sha }}"
+
+
+@pytest.mark.parametrize(
+    ("name", "image"),
+    [
+        ("My App", "my-app"),
+        ("Named @nything-You_Want$", "named-nything-you-want"),
+        ("my.app", "my-app"),
+        ("!!!", "app"),
+    ],
+)
+def test_shared_image_push_names_the_image_after_the_project(copie, name, image):
+    result = copie.copy(extra_answers={**SHARED_IMAGE_PUSH, "name": name})
+
+    assert workflows(result)["image.yml"]["jobs"]["publish"]["with"]["image"] == image
+    assert "image_name" not in result.answers
+
+
+def test_shared_image_push_allows_a_ref_for_the_one_repository(copie):
+    result = copie.copy(extra_answers=SHARED_IMAGE_PUSH)
+
+    policies = yaml.safe_load(read(result, ".github/zizmor.yml"))["rules"]["unpinned-uses"]["config"]["policies"]
+    assert policies == {"*": "hash-pin", "example-owner/example-workflows/*": "ref-pin"}
+    readme = " ".join(read(result, "README.md").split())
+    assert f"`{PUSH_WORKFLOW}`" in readme
+    assert "Whoever can change `main` in that repository can publish images under your name, so protect it" in readme
+    assert "ghcr.io" not in readme
+    assert read(result, "AGENTS.md") == read(copie.copy(), "AGENTS.md")
+
+
+@pytest.mark.parametrize(
+    ("frontend", "checks"),
+    [
+        ("none", ["prek", "pytest", "secrets"]),
+        ("nextjs", ["prek", "pytest", "secrets", "frontend-check", "frontend-test", "frontend-e2e"]),
+    ],
+)
+def test_doorstep_stub_is_one_app_with_placeholders(copie, frontend, checks):
+    result = copie.copy(extra_answers={**SHARED_IMAGE_PUSH, "name": "My App", "frontend": frontend})
+
+    config = yaml.safe_load(read(result, "deploy/doorstep-app.yaml"))
+    assert config == {
+        "apps": [
+            {
+                "name": "my-app",
+                "source": {"repo": "OWNER/my-app", "required_checks": checks},
+                "image": {"repository": "REGISTRY/my-app"},
+                "gitops": {"repo": "OWNER/GITOPS_REPOSITORY", "path": "PATH/TO/my-app"},
+                "pin": {"kustomize": {"image": "REGISTRY/my-app"}},
+            }
+        ]
+    }
+    assert checks == list(workflows(result)["ci.yml"]["jobs"])
+    assert "deploy/doorstep-app.yaml" in read(result, "README.md")
+
+
+@pytest.mark.parametrize(
+    "image_push_workflow",
+    [
+        "",
+        "example-owner/example-workflows/.github/workflows/push-image.yml",
+        "example-owner/example-workflows/.github/workflows/push-image.yml@",
+        "example-owner/example-workflows@main",
+        "example-owner/example-workflows/push-image.yml@main",
+        "example-owner/.github/workflows/push-image.yml@main",
+        "./.github/workflows/push-image.yml",
+        f"{PUSH_WORKFLOW}\n",
+        f"{PUSH_WORKFLOW} # comment",
+        f'{PUSH_WORKFLOW}"',
+        "example-owner/*/.github/workflows/push-image.yml@main",
+    ],
+)
+def test_image_push_workflow_rejects_anything_but_a_reusable_workflow_ref(tmp_path, image_push_workflow):
+    with pytest.raises(ValueError, match="image_push_workflow must look like"):
+        run_copy(
+            str(TEMPLATE),
+            tmp_path / "project",
+            data={**SHARED_IMAGE_PUSH, "image_push_workflow": image_push_workflow},
+            defaults=True,
+            vcs_ref="HEAD",
+        )
+
+
+def test_image_push_workflow_is_required_with_a_dockerfile(tmp_path):
+    with pytest.raises(ValueError, match="image_push_workflow must look like"):
+        run_copy(
+            str(TEMPLATE),
+            tmp_path / "project",
+            data={"self_hosted": True, "dockerfile": True},
+            defaults=True,
+            vcs_ref="HEAD",
+        )
+
+
+@pytest.mark.parametrize(
+    "answers", [{"project_type": "go"}, {"project_type": "generic"}, {"project_type": "python", "dockerfile": False}]
+)
+def test_image_push_only_for_python_with_a_dockerfile(copie, answers):
+    result = copie.copy(extra_answers={**SHARED_IMAGE_PUSH, **answers, "image_push_workflow": "not a workflow"})
+
+    assert result.exit_code == 0
+    assert result.answers["self_hosted"] is True
+    assert "image_push_workflow" not in read(result, ".copier-answers.yml")
+    assert "shared_image_push" not in read(result, ".copier-answers.yml")
+    assert not (result.project_dir / "deploy").exists()
+    assert not (result.project_dir / ".github/workflows/image.yml").exists()
+    assert read(result, ".github/zizmor.yml") == ZIZMOR_HASH_PIN_ONLY
+
+
+def test_copy_message_warns_about_fork_pull_requests_only_when_self_hosted():
+    copier_yml = yaml.safe_load((TEMPLATE / "copier.yml").read_text())
+    env = Environment(**{key: value for key, value in copier_yml["_envops"].items() if key != "keep_trailing_newline"})
+    template = env.from_string(copier_yml["_message_after_copy"])
+    answers = {"frontend": "none", "auto_update": False, "project_type": "generic", "dockerfile": False}
+
+    message = template.render(**answers, self_hosted=True)
+    assert "gh variable set CI_RUNNER --body" in message
+    assert "pull requests from forks would then run on your runners" in message
+    assert template.render(**answers, self_hosted=False).strip() == ""

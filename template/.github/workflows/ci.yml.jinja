@@ -1,3 +1,6 @@
+{# j2lint: disable=jinja-variable-lower-case #}
+{% set runner = "${{ vars.CI_RUNNER || 'ubuntu-latest' }}" if self_hosted else 'ubuntu-latest' %}
+{% set docker_runner = "${{ vars.CI_RUNNER_DOCKER || 'ubuntu-latest' }}" if self_hosted else 'ubuntu-latest' %}
 ---
 name: CI
 
@@ -12,7 +15,7 @@ permissions:
 
 jobs:
   prek:
-    runs-on: ubuntu-latest
+    runs-on: {{ runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +27,7 @@ jobs:
           SKIP: pytest
 
   pytest:
-    runs-on: ubuntu-latest
+    runs-on: {{ runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,7 +43,7 @@ jobs:
 {% endif %}
 
   secrets:
-    runs-on: ubuntu-latest
+    runs-on: {{ docker_runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,7 +57,7 @@ jobs:
 {% if project_type == 'go' %}
 
   go-test:
-    runs-on: ubuntu-latest
+    runs-on: {{ runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,7 +71,7 @@ jobs:
           go tool cover -func=coverage.out | awk '/^total:/ { found = 1; sub("%", "", $3); print "coverage " $3 "%"; if ($3 + 0 < 95) { print "below 95%"; exit 1 } } END { if (!found) { print "no coverage total"; exit 1 } }'
 
   go-lint:
-    runs-on: ubuntu-latest
+    runs-on: {{ runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,7 +87,7 @@ jobs:
 {% if frontend != 'none' %}
 
   frontend-check:
-    runs-on: ubuntu-latest
+    runs-on: {{ runner }}
     defaults:
       run:
         working-directory: frontend
@@ -107,7 +110,7 @@ jobs:
         run: npm run format:check
 
   frontend-test:
-    runs-on: ubuntu-latest
+    runs-on: {{ runner }}
     defaults:
       run:
         working-directory: frontend
@@ -126,7 +129,7 @@ jobs:
         run: npm test
 
   frontend-e2e:
-    runs-on: ubuntu-latest
+    runs-on: {{ docker_runner }}
     defaults:
       run:
         working-directory: frontend

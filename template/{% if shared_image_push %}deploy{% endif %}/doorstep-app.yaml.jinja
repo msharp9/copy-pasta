@@ -1,0 +1,24 @@
+---
+# One entry for the apps list in your GitOps repository's doorstep configuration. Replace the names
+# in capitals.
+apps:
+  - name: {{ image_name }}
+    source:
+      repo: OWNER/{{ image_name }}
+      required_checks:
+        - prek
+        - pytest
+        - secrets
+{% if frontend != 'none' %}
+        - frontend-check
+        - frontend-test
+        - frontend-e2e
+{% endif %}
+    image:
+      repository: REGISTRY/{{ image_name }}
+    gitops:
+      repo: OWNER/GITOPS_REPOSITORY
+      path: PATH/TO/{{ image_name }}
+    pin:
+      kustomize:
+        image: REGISTRY/{{ image_name }}
