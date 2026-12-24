@@ -2,7 +2,7 @@
 # One entry for the apps list in your GitOps repository's doorstep configuration. Replace the names
 # in capitals.
 apps:
-  - name: {{ image_name }}
+  - name: "{{ image_name }}"
     source:
       repo: OWNER/{{ image_name }}
       required_checks:

@@ -1075,12 +1075,15 @@ def test_shared_image_push_builds_pull_requests_like_the_ghcr_workflow(copie):
         ("Named @nything-You_Want$", "named-nything-you-want"),
         ("my.app", "my-app"),
         ("!!!", "app"),
+        ("123", "123"),
+        ("True", "true"),
     ],
 )
 def test_shared_image_push_names_the_image_after_the_project(copie, name, image):
     result = copie.copy(extra_answers={**SHARED_IMAGE_PUSH, "name": name})
 
     assert workflows(result)["image.yml"]["jobs"]["publish"]["with"]["image"] == image
+    assert yaml.safe_load(read(result, "deploy/doorstep-app.yaml"))["apps"][0]["name"] == image
     assert "image_name" not in result.answers
 
 
@@ -1173,6 +1176,20 @@ def test_image_push_only_for_python_with_a_dockerfile(copie, answers):
     assert not (result.project_dir / "deploy").exists()
     assert not (result.project_dir / ".github/workflows/image.yml").exists()
     assert read(result, ".github/zizmor.yml") == ZIZMOR_HASH_PIN_ONLY
+
+
+@pytest.mark.parametrize(
+    ("answers", "error"),
+    [
+        ({"project_type": "go", "self_hosted": True, "shared_image_push": True}, "shared_image_push is derived"),
+        ({**SHARED_IMAGE_PUSH, "shared_image_push": False}, "shared_image_push is derived"),
+        ({**SHARED_IMAGE_PUSH, "image_name": "x; evil: y"}, "image_name must be"),
+        ({**SHARED_IMAGE_PUSH, "image_name": 'x"'}, "image_name must be"),
+    ],
+)
+def test_derived_answers_cannot_be_forced(tmp_path, answers, error):
+    with pytest.raises(ValueError, match=error):
+        run_copy(str(TEMPLATE), tmp_path / "dst", data=answers, defaults=True, vcs_ref="HEAD")
 
 
 def test_copy_message_warns_about_fork_pull_requests_only_when_self_hosted():

@@ -89,6 +89,10 @@ shared_image_push:
   type: bool
   default: "{{ project_type == 'python' and dockerfile and self_hosted }}"
   when: false
+  validator: >-
+    {% if shared_image_push != (project_type == 'python' and dockerfile and self_hosted) %}
+    shared_image_push is derived from project_type, dockerfile and self_hosted; do not set it
+    {% endif %}
 
 image_push_workflow:
   type: str
@@ -104,6 +108,10 @@ image_name:
   type: str
   default: "{{ name | lower | regex_replace('[^a-z0-9]+', '-') | trim('-') or 'app' }}"
   when: false
+  validator: >-
+    {% if not image_name | regex_search('\\A[a-z0-9]+(-[a-z0-9]+)*\\Z') %}
+    image_name must be lowercase letters and digits separated by single hyphens
+    {% endif %}
 
 _message_after_copy: |
   {% if frontend != 'none' %}

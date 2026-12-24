@@ -83,7 +83,7 @@ jobs:
       id-token: write  # the shared workflow exchanges it for a registry login
     uses: {{ image_push_workflow }}
     with:
-      image: {{ image_name }}
+      image: "{{ image_name }}"
       context: .
       dockerfile: Dockerfile
       platforms: linux/amd64,linux/arm64
