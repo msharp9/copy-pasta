@@ -119,6 +119,7 @@ def test_shared_conventions(copie, project_type):
 
     for convention in ["commit SHA", ".worktrees/<branch>", "No comments in code", "write-adr", "review-pr"]:
         assert convention in agents
+    assert "Address the person requesting the work as “you” in chat" in agents
     assert ".DS_Store" in read(result, ".gitignore")
     assert ".worktrees/" in read(result, ".gitignore").splitlines()
     assert "zizmor" in read(result, "prek.toml")
