@@ -106,8 +106,11 @@ changes the workflow.
 ### Self-hosted platform
 
 Answer yes to `self_hosted` and a private repository's CI runs on your own runners first, with
-GitHub's as overflow. It's off by default, and the generated files are unchanged when it is off. A
-public repository keeps GitHub's runners even with it on, so a fork's pull request never runs on yours.
+GitHub's as overflow. It's off by default, and the generated files are unchanged when it is off.
+
+**Never register your runners for a public repository.** The generated workflows ask only for GitHub's
+runners there, but a fork's pull request can change the workflows and ask for yours. What stops that is
+that the repository has no access to them.
 
 | Question | Answer |
 | --- | --- |
@@ -119,12 +122,15 @@ public repository keeps GitHub's runners even with it on, so a fork's pull reque
 
 A label ends in `-amd64` or `-arm64`, which decides GitHub's runner for the overflow. A pool may have a
 twin named after it with `-main` at the end: it takes pushes to main, so they don't queue behind pull
-requests. The runners need `python3`, `gh` and `jq`, and the Docker ones `docker` with buildx.
+requests. The runners need `python3`, `gh` and `jq`, and the Docker ones `docker` with buildx and `sudo`.
+Use a fresh runner per job, above all for the Docker pools: the push job joins the tailnet and leaves a
+short-lived registry login behind.
 
 The project gets:
 
-- `runner.yml` and `scripts/pick_runner.py`, which choose a runner for each job: the pool while it has
-  room for this repository's jobs, else GitHub.
+- `runner.yml` and `scripts/pick_runner.py`, which choose the runners: the pool while it has room for
+  this repository's jobs, else GitHub. A run chooses once for all its ordinary jobs and once for those
+  that need Docker, so with little room left some of them wait in the pool instead of overflowing.
 - `reruns.yml`, which runs a workflow again on your runners when GitHub refuses it because the month's
   included minutes are used up, and retries jobs whose runner was stopped under them.
 - With `image_push`, `push-image.yml`: once every other CI job has passed on main, it builds each platform

@@ -83,7 +83,7 @@ dockerfile:
 self_hosted:
   type: bool
   default: false
-  help: Run CI on your own self-hosted runners first, with GitHub's as overflow? (a public repository keeps GitHub's runners)
+  help: Run CI on your own self-hosted runners first, with GitHub's as overflow? (in private repositories only)
 
 runner_pools:
   type: str

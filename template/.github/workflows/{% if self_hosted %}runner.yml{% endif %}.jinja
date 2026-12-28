@@ -1,6 +1,6 @@
 {# j2lint: disable=jinja-variable-lower-case #}
 {% set pool = runner_pools.split('=')[0] %}
-{% set twin = " || github.event_name == 'push' && '" ~ pool ~ "-main'" if (pool ~ '-main=') in runner_pools else '' %}
+{% set twin = " || github.event_name == 'push' && '" ~ pool ~ "-main'" if (' ' ~ pool ~ '-main=') in ' ' ~ runner_pools else '' %}
 {% set chooser = "${{ !github.event.repository.private && 'ubuntu-24.04'" ~ twin ~ " || '" ~ pool ~ "' }}" %}
 ---
 name: runner

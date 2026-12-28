@@ -8,7 +8,7 @@ Print one label per line. In a private repository a job runs on its pool while t
 repository's queued and running jobs there are fewer than the pool runs at once, else on
 GitHub's runner of the same architecture. Jobs stay on the pool if the GitHub API is
 unavailable or the spending limit is reached. A public repository gets GitHub's runners
-only, because anyone can open a pull request that runs code there.
+only.
 
 Read GitHub workflow metadata and ``GITHUB_TOKEN`` with ``actions: read``.
 """
@@ -18,6 +18,7 @@ import http.client
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 from collections import Counter
@@ -148,7 +149,7 @@ def main(argv: list[str]) -> int:
         env.get("GITHUB_API_URL", "https://api.github.com"),
     )
     try:
-        used_up = minutes_used_up(gh, run_id, attempt, datetime.datetime.now(datetime.UTC).date())
+        used_up = minutes_used_up(gh, run_id, attempt, datetime.date(*time.gmtime()[:3]))
         load = Counter() if used_up else busy(gh, run_id)
         why = "GitHub's minutes are used up this month" if used_up else f"load {dict(load) or 'none'}"
     except (OSError, http.client.HTTPException, KeyError, ValueError) as error:

@@ -1,7 +1,7 @@
 {# j2lint: disable=jinja-variable-lower-case #}
 {# j2lint: disable=single-space-decorator #}
 {% set pool = runner_pools.split('=')[0] %}
-{% set twin = " || github.event_name == 'push' && '" ~ pool ~ "-main'" if (pool ~ '-main=') in runner_pools else '' %}
+{% set twin = " || github.event_name == 'push' && '" ~ pool ~ "-main'" if (' ' ~ pool ~ '-main=') in ' ' ~ runner_pools else '' %}
 {% set chooser = "${{ !github.event.repository.private && 'ubuntu-24.04'" ~ twin ~ " || '" ~ pool ~ "' }}" %}
 {% set platforms = image_platforms.split(',') %}
 {% set build_pools = [] %}
@@ -89,13 +89,15 @@ jobs:
           GITHUB_TOKEN: {{ "${{ github.token }}" }}
           PRIVATE: {{ "${{ github.event.repository.private }}" }}
         run: |
-          labels=$(python3 -I scripts/pick_runner.py {{ (build_pools + [docker_pools.split('=')[0]]) | join(' ') }})
-          jq -rRn '[inputs] as $r
+          builds=$(python3 -I scripts/pick_runner.py {{ build_pools | join(' ') }})
+          # On its own, since it starts only once the builds have left their pools.
+          merge=$(python3 -I scripts/pick_runner.py {{ docker_pools.split('=')[0] }})
+          jq -rRn --arg merge "$merge" '[inputs] as $r
             | "builds=\([
 {% for platform in platforms %}
                 {arch: "{{ platform.split('/')[1] }}", runner: $r[{{ loop.index0 }}]}{{ ',' if not loop.last }}
 {% endfor %}
-              ] | tojson)", "merge=\($r[{{ platforms | length }}])"' <<<"$labels" >> "$GITHUB_OUTPUT"
+              ] | tojson)", "merge=\($merge)"' <<<"$builds" >> "$GITHUB_OUTPUT"
 
   # One job per platform, each on a runner of that architecture, never emulated.
   build:
@@ -117,7 +119,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Build
-        run: docker build --platform "linux/$ARCH" --tag "$IMAGE" .
+        run: docker build --platform "linux/$ARCH" --tag "$IMAGE:$GITHUB_SHA-$ARCH" .
       - &join
         name: Join the tailnet
         uses: tailscale/github-action@d1b6cd204f8dceda5b3eaad7f1f767be390056cd # v4.2.0
@@ -144,7 +146,7 @@ jobs:
         run: |
           owner=$(tr '[:upper:]' '[:lower:]' <<<"$GITHUB_REPOSITORY_OWNER")
           ref=$REGISTRY/$owner/$IMAGE:$GITHUB_SHA-$ARCH
-          docker tag "$IMAGE" "$ref"
+          docker tag "$IMAGE:$GITHUB_SHA-$ARCH" "$ref"
           docker push "$ref"
 
   # Joins the platforms' tags into the commit's tag, for a single platform too.

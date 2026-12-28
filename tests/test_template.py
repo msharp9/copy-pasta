@@ -1062,8 +1062,9 @@ def test_a_public_repository_never_reaches_the_runners(copie):
         assert result["reruns.yml"]["jobs"][name]["needs"] == "check"
 
 
-def test_a_pool_without_a_twin_also_takes_pushes_to_main(copie):
-    result = copie.copy(extra_answers={**SELF_HOSTED, "runner_pools": "ci-amd64=4"})
+@pytest.mark.parametrize("runner_pools", ["ci-amd64=4", "ci-amd64=4 big-ci-amd64=1 big-ci-amd64-main=1"])
+def test_a_pool_without_a_twin_also_takes_pushes_to_main(copie, runner_pools):
+    result = copie.copy(extra_answers={**SELF_HOSTED, "runner_pools": runner_pools})
 
     chooser = "${{ !github.event.repository.private && 'ubuntu-24.04' || 'ci-amd64' }}"
     assert workflows(result)["runner.yml"]["jobs"]["pick"]["runs-on"] == chooser
@@ -1206,7 +1207,8 @@ def test_push_image_builds_each_platform_on_its_own_pool(copie, tmp_path, platfo
 
     subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=result.project_dir, env=env, check=True)
 
-    assert f"pick_runner.py {' '.join(pools)} ci-docker-amd64)" in script
+    assert f"builds=$(python3 -I scripts/pick_runner.py {' '.join(pools)})" in script
+    assert "merge=$(python3 -I scripts/pick_runner.py ci-docker-amd64)" in script
     values = dict(line.split("=", 1) for line in output.read_text().splitlines())
     github = {"amd64": "ubuntu-24.04", "arm64": "ubuntu-24.04-arm"}
     arches = [platform.split("/")[1] for platform in platforms.split(",")]

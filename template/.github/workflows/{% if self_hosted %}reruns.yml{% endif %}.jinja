@@ -31,6 +31,7 @@ jobs:
           RUN_ID: {{ "${{ github.event.workflow_run.id }}" }}
           ATTEMPT: {{ "${{ github.event.workflow_run.run_attempt }}" }}
           HEAD_SHA: {{ "${{ github.event.workflow_run.head_sha }}" }}
+          EVENT: {{ "${{ github.event.workflow_run.event }}" }}
           HEAD_BRANCH: {{ "${{ github.event.workflow_run.head_branch }}" }}
         run: |
           failed=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
@@ -48,8 +49,9 @@ jobs:
             fi
           done <<<"$failed"
           current=$(gh api "repos/$GH_REPO/branches/$HEAD_BRANCH" --jq .commit.sha 2>/dev/null || true)
-          [ "$current" = "$HEAD_SHA" ] && current=true || current=false
-          echo "Refused: ${refused:-none}. Bumped: ${bumped:-none}. Commit still its branch's head: $current"
+          # On main every commit is worth a rerun: only its own run publishes its image.
+          if [ "$EVENT" = push ] || [ "$current" = "$HEAD_SHA" ]; then current=true; else current=false; fi
+          echo "Refused: ${refused:-none}. Bumped: ${bumped:-none}. Worth a rerun: $current"
           {
             echo "refused=$refused"
             echo "bumped=$bumped"
