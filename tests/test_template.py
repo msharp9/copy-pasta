@@ -1,9 +1,13 @@
+import datetime
+import importlib.util
 import json
 import os
 import re
 import shutil
 import subprocess
 import tomllib
+import urllib.error
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -63,10 +67,24 @@ VITE_REACT_FILES = [
 DOCKER_FILES = ["Dockerfile", ".dockerignore", ".github/workflows/image.yml", "scripts/image-src.sh"]
 FRONTEND_FILES = {"none": [], "nextjs": NEXTJS_FILES, "vite-react": VITE_REACT_FILES}
 TEMPLATE = Path(__file__).parent.parent
-PUSH_WORKFLOW = "example-owner/example-workflows/.github/workflows/push-image.yml@main"
-SHARED_IMAGE_PUSH = {"self_hosted": True, "dockerfile": True, "image_push_workflow": PUSH_WORKFLOW}
-RUNNER = "${{ vars.CI_RUNNER || 'ubuntu-latest' }}"
-DOCKER_RUNNER = "${{ vars.CI_RUNNER_DOCKER || 'ubuntu-latest' }}"
+RUNNER_POOLS = "ci-arm64=3 ci-arm64-main=2 ci-amd64=4"
+DOCKER_POOLS = "ci-docker-amd64=1 ci-docker-amd64-main=1 ci-docker-arm64=2"
+SELF_HOSTED = {"self_hosted": True, "runner_pools": RUNNER_POOLS, "docker_pools": DOCKER_POOLS}
+IMAGE_PUSH = {**SELF_HOSTED, "dockerfile": True, "image_platforms": "linux/amd64,linux/arm64"}
+RUNNER = "${{ needs.runner.outputs.label }}"
+DOCKER_RUNNER = "${{ needs.docker_runner.outputs.label }}"
+CHOOSER = (
+    "${{ !github.event.repository.private && 'ubuntu-24.04'"
+    " || github.event_name == 'push' && 'ci-arm64-main' || 'ci-arm64' }}"
+)
+SELF_HOSTED_FILES = [
+    ".github/actionlint.yaml",
+    ".github/workflows/reruns.yml",
+    ".github/workflows/runner.yml",
+    "scripts/pick_runner.py",
+]
+IMAGE_PUSH_FILES = [".github/workflows/push-image.yml", "deploy/doorstep-app.yaml"]
+PUSH_VARIABLES = ["IMAGE_PUSH_REGISTRY", "TS_IMAGE_PUSH_CLIENT_ID", "TS_IMAGE_PUSH_AUDIENCE", "TS_IMAGE_PUSH_TAG"]
 ZIZMOR_HASH_PIN_ONLY = """---
 rules:
   unpinned-uses:
@@ -218,26 +236,23 @@ def test_ci_scans_full_history_for_secrets(copie, project_type):
 
 
 @pytest.mark.parametrize(
-    ("answers", "unpinned"),
+    "answers",
     [
-        ({"project_type": "python", "dockerfile": True}, []),
-        ({"project_type": "go"}, []),
-        ({"project_type": "generic"}, []),
-        ({"project_type": "go", "self_hosted": True}, []),
-        ({"project_type": "python", "frontend": "nextjs", **SHARED_IMAGE_PUSH}, [PUSH_WORKFLOW]),
+        {"project_type": "python", "dockerfile": True},
+        {"project_type": "go"},
+        {"project_type": "generic"},
+        {"project_type": "go", **SELF_HOSTED, "image_push": True},
+        {"project_type": "python", "frontend": "nextjs", **IMAGE_PUSH},
     ],
 )
-def test_ci_pins_actions_by_sha(copie, answers, unpinned):
+def test_ci_pins_actions_by_sha(copie, answers):
     paths = sorted((copie.copy(extra_answers=answers).project_dir / ".github/workflows").glob("*.yml"))
     assert paths
-    not_by_sha = []
     for workflow in paths:
-        text = workflow.read_text()
-        uses = [line.split("uses:")[1].strip() for line in text.splitlines() if "uses:" in line]
-        assert uses, workflow.name
-        not_by_sha += [ref for ref in uses if not re.fullmatch(r"[0-9a-f]{40}", ref.split("@")[1].split()[0])]
-
-    assert not_by_sha == unpinned
+        uses = [line.split("uses:")[1].strip() for line in workflow.read_text().splitlines() if "uses:" in line]
+        for ref in uses:
+            if not ref.startswith("./"):
+                assert re.fullmatch(r"[0-9a-f]{40}", ref.split("@")[1].split()[0]), f"{workflow.name}: {ref}"
 
 
 def test_can_be_named_anything(copie):
@@ -446,36 +461,49 @@ def test_update_turns_on_the_self_hosted_platform(tmp_path):
     _, dst = generated_project(tmp_path, {"dockerfile": True})
     assert "ghcr.io" in (dst / ".github/workflows/image.yml").read_text()
 
-    run_update(dst, data=SHARED_IMAGE_PUSH, defaults=True, overwrite=True)
+    run_update(dst, data=IMAGE_PUSH, defaults=True, overwrite=True)
 
     assert RUNNER in (dst / ".github/workflows/ci.yml").read_text()
-    image = (dst / ".github/workflows/image.yml").read_text()
-    assert f"uses: {PUSH_WORKFLOW}\n" in image
-    assert "ghcr.io" not in image
-    assert "ref-pin" in (dst / ".github/zizmor.yml").read_text()
-    assert (dst / "deploy/doorstep-app.yaml").exists()
+    assert "ghcr.io" not in (dst / ".github/workflows/image.yml").read_text()
+    for path in SELF_HOSTED_FILES + IMAGE_PUSH_FILES:
+        assert (dst / path).exists(), path
     assert "Self-hosted platform" not in (dst / "README.md").read_text()
 
 
-def test_update_message_repeats_the_self_hosted_warnings_the_existing_readme_lacks():
+def test_update_takes_over_files_added_by_hand(tmp_path):
+    """A project can carry the files before the release that adds them: the same content is no conflict."""
+    src, dst = generated_project(tmp_path, {})
+    answers = {**SELF_HOSTED, "image_push": True, "image_push_needs": "docs"}
+    run_copy(str(src), tmp_path / "preview", data=answers, defaults=True, vcs_ref="HEAD", quiet=True)
+    for path in SELF_HOSTED_FILES + IMAGE_PUSH_FILES + [".github/workflows/ci.yml"]:
+        (dst / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(tmp_path / "preview" / path, dst / path)
+    with (dst / ".github/workflows/ci.yml").open("a") as ci:
+        ci.write("\n  docs:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make docs\n")
+    commit_all("add the platform by hand", dst)
+
+    run_update(dst, data=answers, defaults=True, overwrite=True)
+
+    changed = subprocess.run(["git", "status", "--porcelain"], cwd=dst, capture_output=True, text=True, check=True)
+    assert changed.stdout.split() == ["M", ".copier-answers.yml"]
+
+
+@pytest.mark.parametrize("message", ["_message_after_copy", "_message_after_update"])
+def test_messages_name_the_runner_and_the_variables(message):
     copier_yml = yaml.safe_load((TEMPLATE / "copier.yml").read_text())
     env = Environment(**{key: value for key, value in copier_yml["_envops"].items() if key != "keep_trailing_newline"})
-    template = env.from_string(copier_yml["_message_after_update"])
-    fork_warning = "pull requests from forks would then run on your runners"
-    ref_warning = "Whoever can change main in example-owner/example-workflows can publish images under your name"
+    template = env.from_string(copier_yml[message])
+    answers = {"frontend": "none", "auto_update": False, "project_type": "generic", "dockerfile": False}
 
-    off = template.render(frontend="none", self_hosted=False, shared_image_push=False)
-    runners = template.render(frontend="none", self_hosted=True, shared_image_push=False)
-    images = template.render(
-        frontend="none", self_hosted=True, shared_image_push=True, image_push_workflow=PUSH_WORKFLOW
-    )
+    off = template.render(**answers, self_hosted=False, image_push=False)
+    runners = template.render(**answers, **SELF_HOSTED, image_push=False)
+    images = template.render(**answers, **SELF_HOSTED, image_push=True)
 
-    assert "CI_RUNNER" not in off and fork_warning not in off
-    assert "gh variable set CI_RUNNER --body" in runners
-    assert "gh variable set CI_RUNNER_DOCKER --body" in runners
-    assert fork_warning in runners and ref_warning not in runners
+    assert "self-hosted" not in off and "gh variable" not in off
+    assert "ci-arm64 is" in " ".join(runners.split()) and "gh variable" not in runners
     assert "https://github.com/msharp9/copy-pasta#self-hosted-platform" in runners
-    assert fork_warning in images and ref_warning in images
+    for name in PUSH_VARIABLES:
+        assert f"gh variable set {name} --body" in images
 
 
 def without_update_excludes(copier_yml):
@@ -967,25 +995,31 @@ def test_update_message_asks_for_a_fresh_lockfile_only_with_a_frontend(frontend)
 )
 def test_self_hosted_off_changes_nothing(copie, answers):
     default = copie.copy(extra_answers=answers)
-    off = copie.copy(extra_answers={**answers, "self_hosted": False, "image_push_workflow": PUSH_WORKFLOW})
+    off = copie.copy(extra_answers={**IMAGE_PUSH, **answers, "self_hosted": False, "image_push": True})
 
-    for result in (default, off):
-        files = [path for path in result.project_dir.rglob("*") if path.is_file()]
-        for path in files:
-            if path.name != ".copier-answers.yml":
-                assert "CI_RUNNER" not in path.read_text(), path
-                assert PUSH_WORKFLOW not in path.read_text(), path
-        assert result.answers["self_hosted"] is False
-        assert "image_push_workflow" not in result.answers
-        assert not (result.project_dir / "deploy").exists()
-        assert read(result, ".github/zizmor.yml") == ZIZMOR_HASH_PIN_ONLY
-        for workflow in workflows(result).values():
-            assert {job["runs-on"] for job in workflow["jobs"].values()} == {"ubuntu-latest"}
-    if answers.get("dockerfile"):
-        assert "docker login ghcr.io" in read(default, ".github/workflows/image.yml")
-    for path in [".github/workflows/ci.yml", ".github/workflows/image.yml", "README.md", "AGENTS.md", "prek.toml"]:
-        if (default.project_dir / path).exists():
-            assert read(off, path) == read(default, path), path
+    def contents(result):
+        paths = [path for path in result.project_dir.rglob("*") if path.is_file()]
+        return {str(path.relative_to(result.project_dir)): path.read_text() for path in paths}
+
+    files = contents(default)
+    for text in files.values():
+        assert "ci-arm64" not in text and "pick_runner" not in text
+    for path in SELF_HOSTED_FILES + IMAGE_PUSH_FILES:
+        assert path not in files
+    if "dockerfile" in answers:
+        assert "docker login ghcr.io" in files[".github/workflows/image.yml"]
+    if "dockerfile" in answers or answers["project_type"] != "python":
+        same = contents(off)
+        for result in (files, same):
+            del result[".copier-answers.yml"]
+        assert same == files
+    assert files[".github/zizmor.yml"] == ZIZMOR_HASH_PIN_ONLY
+    for workflow in workflows(default).values():
+        assert {job["runs-on"] for job in workflow["jobs"].values()} == {"ubuntu-latest"}
+
+
+def choosers(workflow):
+    return {name: job["with"]["pool"] for name, job in workflow["jobs"].items() if "runner.yml" in job.get("uses", "")}
 
 
 @pytest.mark.parametrize(
@@ -997,75 +1031,247 @@ def test_self_hosted_off_changes_nothing(copie, answers):
         ({"project_type": "generic"}, {"secrets"}),
     ],
 )
-def test_self_hosted_runs_each_job_on_a_repository_variable(copie, answers, docker_jobs):
-    result = copie.copy(extra_answers={**answers, "self_hosted": True})
-    default = copie.copy(extra_answers=answers)
-    ci = read(result, ".github/workflows/ci.yml")
+def test_self_hosted_jobs_ask_for_a_runner_first(copie, answers, docker_jobs):
+    result = copie.copy(extra_answers={**answers, **SELF_HOSTED})
+    ci = workflows(result)["ci.yml"]
+    default = workflows(copie.copy(extra_answers=answers))["ci.yml"]
 
-    jobs = yaml.safe_load(ci)["jobs"]
-    assert {name: job["runs-on"] for name, job in jobs.items()} == {
-        name: DOCKER_RUNNER if name in docker_jobs else RUNNER for name in jobs
-    }
-    assert ci.replace(DOCKER_RUNNER, "ubuntu-latest").replace(RUNNER, "ubuntu-latest") == read(
-        default, ".github/workflows/ci.yml"
-    )
-    assert read(result, ".github/zizmor.yml") == ZIZMOR_HASH_PIN_ONLY
-    assert not (result.project_dir / "deploy").exists()
-    assert read(result, "AGENTS.md") == read(default, "AGENTS.md")
-
-
-@pytest.mark.parametrize("project_type", ["python", "go", "generic"])
-def test_self_hosted_readme_says_when_runs_leave_github_runners(copie, project_type):
-    readme = " ".join(
-        read(copie.copy(extra_answers={"project_type": project_type, "self_hosted": True}), "README.md").split()
-    )
-
-    for command in ["gh variable set CI_RUNNER ", "gh variable set CI_RUNNER_DOCKER ", "gh variable delete CI_RUNNER"]:
-        assert command in readme
-    assert "The fallback applies only while the variable is unset." in readme
-    assert "On a public repository, a pull request from a fork runs its code on your runners." in readme
-    assert "Image publishing" not in readme
-    assert "doorstep" not in readme
-
-
-def test_shared_image_push_calls_only_the_shared_workflow(copie):
-    result = copie.copy(extra_answers=SHARED_IMAGE_PUSH)
-    workflow = workflows(result)["image.yml"]
-    publish = workflow["jobs"]["publish"]
-
-    assert workflow["permissions"] == {"contents": "read"}
-    assert publish == {
-        "name": "Publish",
-        "if": "github.event_name == 'push' && github.ref == 'refs/heads/main'",
-        "permissions": {"contents": "read", "id-token": "write"},
-        "uses": PUSH_WORKFLOW,
-        "with": {
-            "image": "default-name",
-            "context": ".",
-            "dockerfile": "Dockerfile",
-            "platforms": "linux/amd64,linux/arm64",
-        },
-    }
-    text = read(result, ".github/workflows/image.yml")
-    for absent in ["docker login", "docker push", "packages", "secrets", "ghcr.io", "workflow_dispatch"]:
-        assert absent not in text, absent
-    for path in DOCKER_FILES:
+    assert choosers(ci) == {"runner": "ci-arm64", "docker_runner": "ci-docker-amd64"}
+    jobs = {name: job for name, job in ci["jobs"].items() if name not in choosers(ci)}
+    for name, job in jobs.items():
+        chooser = "docker_runner" if name in docker_jobs else "runner"
+        assert job.pop("needs") == chooser, name
+        assert job.pop("runs-on") == f"${{{{ needs.{chooser}.outputs.label }}}}", name
+        assert job.pop("timeout-minutes") == 30, name
+        assert default["jobs"][name].pop("runs-on") == "ubuntu-latest"
+    assert jobs == default["jobs"]
+    assert ci["concurrency"]["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+    for path in SELF_HOSTED_FILES:
         assert (result.project_dir / path).exists(), path
+    for path in IMAGE_PUSH_FILES:
+        assert not (result.project_dir / path).exists(), path
 
 
-def test_shared_image_push_builds_pull_requests_like_the_ghcr_workflow(copie):
-    shared = copie.copy(extra_answers=SHARED_IMAGE_PUSH)
-    ghcr = copie.copy(extra_answers={"dockerfile": True})
-    workflow, ghcr_workflow = (workflows(result)["image.yml"] for result in (shared, ghcr))
+def test_a_public_repository_never_reaches_the_runners(copie):
+    result = workflows(copie.copy(extra_answers=IMAGE_PUSH))
 
-    build = workflow["jobs"]["build"]
-    assert build.pop("runs-on") == DOCKER_RUNNER
-    assert ghcr_workflow["jobs"]["build"].pop("runs-on") == "ubuntu-latest"
-    assert build == ghcr_workflow["jobs"]["build"]
-    assert "permissions" not in build
-    assert workflow["on"]["pull_request"] == ghcr_workflow["on"]["pull_request"]
-    assert workflow["on"]["push"] == {"branches": ["main"]}
-    assert workflow["concurrency"]["group"] == "image-${{ github.event.pull_request.number || github.sha }}"
+    assert result["runner.yml"]["jobs"]["pick"]["runs-on"] == CHOOSER
+    assert result["push-image.yml"]["jobs"]["plan"]["runs-on"] == CHOOSER
+    assert result["reruns.yml"]["jobs"]["check"]["if"].startswith("github.event.repository.private && ")
+    for name in ("used-up", "bumped"):
+        assert result["reruns.yml"]["jobs"][name]["needs"] == "check"
+
+
+def test_a_pool_without_a_twin_also_takes_pushes_to_main(copie):
+    result = copie.copy(extra_answers={**SELF_HOSTED, "runner_pools": "ci-amd64=4"})
+
+    chooser = "${{ !github.event.repository.private && 'ubuntu-24.04' || 'ci-amd64' }}"
+    assert workflows(result)["runner.yml"]["jobs"]["pick"]["runs-on"] == chooser
+
+
+@pytest.mark.parametrize("answers", [SELF_HOSTED, IMAGE_PUSH])
+def test_reruns_watches_every_workflow_that_chooses_a_runner(copie, answers):
+    result = workflows(copie.copy(extra_answers=answers))
+
+    callers = [workflow["name"] for workflow in result.values() if choosers(workflow)]
+    assert result["reruns.yml"]["on"]["workflow_run"]["workflows"] == sorted(callers)
+
+
+def test_actionlint_knows_every_pool(copie):
+    config = yaml.safe_load(read(copie.copy(extra_answers=SELF_HOSTED), ".github/actionlint.yaml"))
+
+    labels = [pool.split("=")[0] for pool in f"{RUNNER_POOLS} {DOCKER_POOLS}".split()]
+    assert config == {"self-hosted-runner": {"labels": labels}}
+
+
+@pytest.mark.parametrize(
+    ("answers", "error"),
+    [
+        ({"self_hosted": True}, "runner_pools must look like"),
+        ({**SELF_HOSTED, "docker_pools": ""}, "docker_pools must look like"),
+        ({**SELF_HOSTED, "runner_pools": "ci=4"}, "runner_pools must look like"),
+        ({**SELF_HOSTED, "runner_pools": "ci-amd64"}, "runner_pools must look like"),
+        ({**SELF_HOSTED, "runner_pools": "ci-amd64=0"}, "runner_pools must look like"),
+        ({**SELF_HOSTED, "runner_pools": "ci-amd64=4\n"}, "runner_pools must look like"),
+        ({**SELF_HOSTED, "runner_pools": 'ci-amd64=4 "x-amd64=1'}, "runner_pools must look like"),
+        ({**SELF_HOSTED, "runner_pools": "ci-amd64=4 ci-arm64-main=2"}, "ci-arm64-main needs ci-arm64 too"),
+        ({**SELF_HOSTED, "docker_pools": "ci-amd64=1"}, "ci-amd64 is in runner_pools already"),
+        ({**IMAGE_PUSH, "docker_pools": "ci-docker-amd64=1"}, "linux/arm64 needs a pool of its architecture"),
+        ({**IMAGE_PUSH, "image_push_needs": "docs, e2e"}, "image_push_needs must be"),
+        ({**IMAGE_PUSH, "image_name": "x; evil: y"}, "image_name must be"),
+    ],
+)
+def test_self_hosted_answers_are_checked(tmp_path, answers, error):
+    with pytest.raises(ValueError, match=error):
+        run_copy(str(TEMPLATE), tmp_path / "dst", data=answers, defaults=True, vcs_ref="HEAD")
+
+
+@pytest.mark.parametrize(
+    "answers", [{"dockerfile": True}, {"project_type": "go"}, {"project_type": "generic"}, {"frontend": "nextjs"}]
+)
+def test_image_push_waits_for_every_check_on_main(copie, answers):
+    ci = workflows(copie.copy(extra_answers={**SELF_HOSTED, "image_push": True, **answers}))["ci.yml"]
+    push = ci["jobs"].pop("push-image")
+
+    assert ci["on"]["push"] == {"branches": ["main"]}, "a deploy tool needs an image for every commit"
+    assert push == {
+        "if": "github.event_name == 'push' && github.ref == 'refs/heads/main'",
+        "needs": [name for name in ci["jobs"] if name not in choosers(ci)],
+        "permissions": {"actions": "read", "contents": "read", "id-token": "write"},
+        "uses": "./.github/workflows/push-image.yml",
+    }
+    assert ci["permissions"] == {"contents": "read"}
+    assert not [name for name, job in ci["jobs"].items() if "id-token" in job.get("permissions", {})]
+
+
+def test_image_push_also_waits_for_the_projects_own_jobs(copie):
+    ci = workflows(copie.copy(extra_answers={**IMAGE_PUSH, "image_push_needs": "docs e2e-tests"}))["ci.yml"]
+
+    assert ci["jobs"]["push-image"]["needs"] == ["prek", "pytest", "secrets", "docs", "e2e-tests"]
+
+
+def test_image_push_defaults_to_projects_with_the_templates_dockerfile(copie):
+    assert copie.copy(extra_answers={**SELF_HOSTED, "dockerfile": True}).answers["image_push"] is True
+    assert copie.copy(extra_answers=SELF_HOSTED).answers["image_push"] is False
+    without = copie.copy(extra_answers={**SELF_HOSTED, "dockerfile": True, "image_push": False})
+    assert "docker login ghcr.io" in read(without, ".github/workflows/image.yml")
+    assert not (without.project_dir / ".github/workflows/push-image.yml").exists()
+
+
+def step(job, name):
+    return next(step for step in job["steps"] if step.get("name") == name)
+
+
+def test_push_image_builds_before_any_token_exists(copie):
+    workflow = workflows(copie.copy(extra_answers=IMAGE_PUSH))["push-image.yml"]
+    jobs = workflow["jobs"]
+
+    assert workflow["on"] == {"workflow_call": None}
+    assert [step.get("name", "checkout") for step in jobs["build"]["steps"]] == [
+        "checkout",
+        "Build",
+        "Join the tailnet",
+        "Log in to the registry",
+        "Push",
+    ]
+    assert jobs["merge"]["steps"][:2] == jobs["build"]["steps"][2:4]
+    assert workflow["permissions"] == {"contents": "read"}
+    assert {name for name, job in jobs.items() if "id-token" in job["permissions"]} == {"build", "merge"}
+    assert "secrets." not in str(workflow)
+
+
+def test_push_image_takes_its_settings_from_repository_variables(copie):
+    text = read(copie.copy(extra_answers=IMAGE_PUSH), ".github/workflows/push-image.yml")
+
+    assert set(re.findall(r"vars\.(\w+)", text)) == set(PUSH_VARIABLES)
+
+
+@pytest.mark.parametrize(
+    ("settings", "error"),
+    [
+        ({}, None),
+        ({"IMAGE_PUSH_REGISTRY": ""}, "IMAGE_PUSH_REGISTRY"),
+        ({"TS_IMAGE_PUSH_TAG": "", "TS_IMAGE_PUSH_AUDIENCE": ""}, "TS_IMAGE_PUSH_AUDIENCE TS_IMAGE_PUSH_TAG"),
+        ({"IMAGE_PUSH_REGISTRY": "https://registry.example"}, "must be a host name"),
+        ({"IMAGE_PUSH_REGISTRY": "registry.example/x"}, "must be a host name"),
+    ],
+)
+def test_push_image_says_which_variable_is_missing(copie, settings, error):
+    plan = workflows(copie.copy(extra_answers=IMAGE_PUSH))["push-image.yml"]["jobs"]["plan"]
+    script = step(plan, "Check the repository variables")["run"]
+    env = {**dict.fromkeys(PUSH_VARIABLES, "x"), "IMAGE_PUSH_REGISTRY": "registry.example:5000", **settings}
+
+    result = subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", script], env=env, capture_output=True, text=True, check=False
+    )
+
+    assert result.returncode == (1 if error else 0)
+    assert (error or "") in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("platforms", "pools"),
+    [
+        ("linux/amd64", ["ci-docker-amd64"]),
+        ("linux/arm64", ["ci-docker-arm64"]),
+        ("linux/amd64,linux/arm64", ["ci-docker-amd64", "ci-docker-arm64"]),
+    ],
+)
+def test_push_image_builds_each_platform_on_its_own_pool(copie, tmp_path, platforms, pools):
+    result = copie.copy(extra_answers={**IMAGE_PUSH, "image_platforms": platforms})
+    jobs = workflows(result)["push-image.yml"]["jobs"]
+    output = tmp_path / "output"
+    env = {**os.environ, "PRIVATE": "false", "GITHUB_OUTPUT": str(output)}
+    script = step(jobs["plan"], "Pick the runners")["run"]
+
+    subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=result.project_dir, env=env, check=True)
+
+    assert f"pick_runner.py {' '.join(pools)} ci-docker-amd64)" in script
+    values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    github = {"amd64": "ubuntu-24.04", "arm64": "ubuntu-24.04-arm"}
+    arches = [platform.split("/")[1] for platform in platforms.split(",")]
+    assert json.loads(values["builds"]) == [{"arch": arch, "runner": github[arch]} for arch in arches]
+    assert values["merge"] == "ubuntu-24.04"
+    merge = step(jobs["merge"], "Merge the platforms into one tag")["run"]
+    assert 'imagetools create -t "$ref" ' + " ".join(f'"$ref-{arch}"' for arch in arches) + "\n" in merge
+
+
+FAKE_DOCKER = """#!/usr/bin/env bash
+echo "$*" >> "$CALLS"
+case "$*" in
+  *create*) touch "$TAGGED" ;;
+  *json*) echo '{"digest": "sha256:%s"}' ;;
+  *) [ -e "$TAGGED" ] || { echo "$MISSING" >&2; exit 1; } ;;
+esac
+""" % ("a" * 64)
+
+
+@pytest.mark.parametrize(
+    ("tagged", "missing", "creates", "code"),
+    [
+        (False, "ERROR: registry.example/owner/default-name:abc: not found", True, 0),
+        (True, "", False, 0),
+        (False, "ERROR: 503 Service Unavailable", False, 1),
+    ],
+)
+def test_push_image_never_moves_a_commits_tag(copie, tmp_path, tagged, missing, creates, code):
+    merge = workflows(copie.copy(extra_answers=IMAGE_PUSH))["push-image.yml"]["jobs"]["merge"]
+    docker = tmp_path / "bin/docker"
+    docker.parent.mkdir()
+    docker.write_text(FAKE_DOCKER)
+    docker.chmod(0o755)
+    calls = tmp_path / "calls"
+    if tagged:
+        (tmp_path / "tagged").touch()
+    env = {
+        "PATH": f"{docker.parent}:{os.environ['PATH']}",
+        "CALLS": str(calls),
+        "TAGGED": str(tmp_path / "tagged"),
+        "MISSING": missing,
+        "REGISTRY": "registry.example",
+        "IMAGE": "default-name",
+        "GITHUB_REPOSITORY_OWNER": "Owner",
+        "GITHUB_SHA": "abc",
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+    }
+    script = step(merge, "Merge the platforms into one tag")["run"]
+
+    result = subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", script], env=env, capture_output=True, text=True, check=False
+    )
+
+    assert result.returncode == code, result.stderr
+    assert ("imagetools create" in calls.read_text()) == creates
+    assert (f"Pin: registry.example/owner/default-name:abc@sha256:{'a' * 64}" in result.stdout) == (code == 0)
+
+
+def test_image_workflow_only_builds_pull_requests_when_push_image_publishes(copie):
+    build = workflows(copie.copy(extra_answers=IMAGE_PUSH))["image.yml"]
+    ghcr = workflows(copie.copy(extra_answers={"dockerfile": True}))["image.yml"]
+
+    assert set(build["jobs"]) == {"docker_runner", "build"}
+    assert build["on"] == {"pull_request": ghcr["on"]["pull_request"]}
+    assert build["jobs"]["build"]["steps"] == ghcr["jobs"]["build"]["steps"]
 
 
 @pytest.mark.parametrize(
@@ -1079,127 +1285,156 @@ def test_shared_image_push_builds_pull_requests_like_the_ghcr_workflow(copie):
         ("True", "true"),
     ],
 )
-def test_shared_image_push_names_the_image_after_the_project(copie, name, image):
-    result = copie.copy(extra_answers={**SHARED_IMAGE_PUSH, "name": name})
+def test_the_image_is_named_after_the_project(copie, name, image):
+    result = copie.copy(extra_answers={**IMAGE_PUSH, "name": name})
 
-    assert workflows(result)["image.yml"]["jobs"]["publish"]["with"]["image"] == image
+    assert workflows(result)["push-image.yml"]["env"]["IMAGE"] == image
     assert yaml.safe_load(read(result, "deploy/doorstep-app.yaml"))["apps"][0]["name"] == image
     assert "image_name" not in result.answers
 
 
-def test_shared_image_push_allows_a_ref_for_the_one_repository(copie):
-    result = copie.copy(extra_answers=SHARED_IMAGE_PUSH)
+@pytest.mark.parametrize("answers", [{"dockerfile": True}, {"frontend": "nextjs"}, {"project_type": "go"}])
+def test_doorstep_stub_requires_every_check_and_the_image(copie, answers):
+    result = copie.copy(
+        extra_answers={**IMAGE_PUSH, "dockerfile": False, "image_push": True, "name": "My App", **answers}
+    )
+    ci, push = (workflows(result)[name] for name in ("ci.yml", "push-image.yml"))
 
-    policies = yaml.safe_load(read(result, ".github/zizmor.yml"))["rules"]["unpinned-uses"]["config"]["policies"]
-    assert policies == {"*": "hash-pin", "example-owner/example-workflows/*": "ref-pin"}
-    readme = " ".join(read(result, "README.md").split())
-    assert f"`{PUSH_WORKFLOW}`" in readme
-    assert "Whoever can change `main` in that repository can publish images under your name, so protect it" in readme
-    assert "ghcr.io" not in readme
-    assert read(result, "AGENTS.md") == read(copie.copy(), "AGENTS.md")
-
-
-@pytest.mark.parametrize(
-    ("frontend", "checks"),
-    [
-        ("none", ["prek", "pytest", "secrets"]),
-        ("nextjs", ["prek", "pytest", "secrets", "frontend-check", "frontend-test", "frontend-e2e"]),
-    ],
-)
-def test_doorstep_stub_is_one_app_with_placeholders(copie, frontend, checks):
-    result = copie.copy(extra_answers={**SHARED_IMAGE_PUSH, "name": "My App", "frontend": frontend})
-
-    config = yaml.safe_load(read(result, "deploy/doorstep-app.yaml"))
-    assert config == {
-        "apps": [
-            {
-                "name": "my-app",
-                "source": {"repo": "OWNER/my-app", "required_checks": checks},
-                "image": {"repository": "REGISTRY/my-app"},
-                "gitops": {"repo": "OWNER/GITOPS_REPOSITORY", "path": "PATH/TO/my-app"},
-                "pin": {"kustomize": {"image": "REGISTRY/my-app"}},
-            }
-        ]
+    [app] = yaml.safe_load(read(result, "deploy/doorstep-app.yaml"))["apps"]
+    checks = app["source"].pop("required_checks")
+    build = push["jobs"]["build"]["name"].replace("${{ matrix.build.arch }}", "{}")
+    assert checks == ci["jobs"]["push-image"]["needs"] + [
+        f"push-image / {build.format('amd64')}",
+        f"push-image / {build.format('arm64')}",
+        "push-image / merge",
+    ]
+    assert app == {
+        "name": "my-app",
+        "source": {"repo": "OWNER/my-app"},
+        "image": {"repository": "REGISTRY/OWNER/my-app"},
+        "gitops": {"repo": "OWNER/GITOPS_REPOSITORY", "path": "PATH/TO/my-app"},
+        "pin": {"kustomize": {"image": "REGISTRY/OWNER/my-app"}},
     }
-    assert checks == list(workflows(result)["ci.yml"]["jobs"])
-    assert "deploy/doorstep-app.yaml" in read(result, "README.md")
+
+
+def test_readmes_explain_the_platform_only_when_it_is_on(copie):
+    runners = " ".join(read(copie.copy(extra_answers=SELF_HOSTED), "README.md").split())
+    images = " ".join(read(copie.copy(extra_answers=IMAGE_PUSH), "README.md").split())
+
+    assert "Self-hosted platform" not in read(copie.copy(), "README.md")
+    assert "Self-hosted platform" in runners and "IMAGE_PUSH_REGISTRY" not in runners
+    own = " ".join((TEMPLATE / "README.md").read_text().split())
+    for name in PUSH_VARIABLES:
+        assert f"`{name}`" in images and f"`{name}`" in own, name
+
+
+@pytest.fixture
+def pick_runner(copie):
+    path = copie.copy(extra_answers=SELF_HOSTED).project_dir / "scripts/pick_runner.py"
+    spec = importlib.util.spec_from_file_location("pick_runner", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class FakeGitHub:
+    def __init__(self, responses):
+        self.responses = responses
+        self.paths = []
+
+    def get(self, path):
+        self.paths.append(path)
+        response = next(value for prefix, value in self.responses.items() if path.startswith(prefix))
+        if isinstance(response, Exception):
+            raise response
+        return response
 
 
 @pytest.mark.parametrize(
-    "image_push_workflow",
+    ("pools", "main", "used_up", "load", "runners"),
     [
-        "",
-        "example-owner/example-workflows/.github/workflows/push-image.yml",
-        "example-owner/example-workflows/.github/workflows/push-image.yml@",
-        "example-owner/example-workflows@main",
-        "example-owner/example-workflows/push-image.yml@main",
-        "example-owner/.github/workflows/push-image.yml@main",
-        "./.github/workflows/push-image.yml",
-        f"{PUSH_WORKFLOW}\n",
-        f"{PUSH_WORKFLOW} # comment",
-        f'{PUSH_WORKFLOW}"',
-        "example-owner/*/.github/workflows/push-image.yml@main",
+        (["ci-docker-amd64"] * 2, False, False, {}, ["ci-docker-amd64", "ubuntu-24.04"]),
+        (["ci-arm64"] * 2, False, False, {"ci-arm64": 2}, ["ci-arm64", "ubuntu-24.04-arm"]),
+        (["ci-docker-amd64"], True, False, {"ci-docker-amd64": 1}, ["ci-docker-amd64-main"]),
+        (["ci-amd64"], True, False, {}, ["ci-amd64"]),
+        (["ci-arm64"], False, True, {"ci-arm64": 50}, ["ci-arm64"]),
     ],
 )
-def test_image_push_workflow_rejects_anything_but_a_reusable_workflow_ref(tmp_path, image_push_workflow):
-    with pytest.raises(ValueError, match="image_push_workflow must look like"):
-        run_copy(
-            str(TEMPLATE),
-            tmp_path / "project",
-            data={**SHARED_IMAGE_PUSH, "image_push_workflow": image_push_workflow},
-            defaults=True,
-            vcs_ref="HEAD",
-        )
+def test_jobs_fill_a_pool_then_overflow_to_github(pick_runner, pools, main, used_up, load, runners):
+    assert pick_runner.pick(pools, main, used_up, Counter(load)) == runners
 
 
-def test_image_push_workflow_is_required_with_a_dockerfile(tmp_path):
-    with pytest.raises(ValueError, match="image_push_workflow must look like"):
-        run_copy(
-            str(TEMPLATE),
-            tmp_path / "project",
-            data={"self_hosted": True, "dockerfile": True},
-            defaults=True,
-            vcs_ref="HEAD",
-        )
+@pytest.mark.parametrize("pool", ["other", "ci-arm64-main", "ubuntu-24.04"])
+def test_unknown_pools_are_refused(pick_runner, pool):
+    with pytest.raises(SystemExit):
+        pick_runner.pick([pool], False, False, Counter())
 
 
 @pytest.mark.parametrize(
-    "answers", [{"project_type": "go"}, {"project_type": "generic"}, {"project_type": "python", "dockerfile": False}]
-)
-def test_image_push_only_for_python_with_a_dockerfile(copie, answers):
-    result = copie.copy(extra_answers={**SHARED_IMAGE_PUSH, **answers, "image_push_workflow": "not a workflow"})
-
-    assert result.exit_code == 0
-    assert result.answers["self_hosted"] is True
-    assert "image_push_workflow" not in read(result, ".copier-answers.yml")
-    assert "shared_image_push" not in read(result, ".copier-answers.yml")
-    assert not (result.project_dir / "deploy").exists()
-    assert not (result.project_dir / ".github/workflows/image.yml").exists()
-    assert read(result, ".github/zizmor.yml") == ZIZMOR_HASH_PIN_ONLY
-
-
-@pytest.mark.parametrize(
-    ("answers", "error"),
+    ("reruns", "previous", "attempt", "used_up"),
     [
-        ({"project_type": "go", "self_hosted": True, "shared_image_push": True}, "shared_image_push is derived"),
-        ({**SHARED_IMAGE_PUSH, "shared_image_push": False}, "shared_image_push is derived"),
-        ({**SHARED_IMAGE_PUSH, "image_name": "x; evil: y"}, "image_name must be"),
-        ({**SHARED_IMAGE_PUSH, "image_name": 'x"'}, "image_name must be"),
+        ([{"name": "minutes used up", "conclusion": "failure"}], [], 1, True),
+        ([{"name": "check", "conclusion": "failure"}], [], 1, False),
+        ([], [{"conclusion": "failure", "runner_name": "", "steps": []}], 2, True),
+        ([], [{"conclusion": "failure", "runner_name": "r", "steps": [{}]}], 2, False),
     ],
 )
-def test_derived_answers_cannot_be_forced(tmp_path, answers, error):
-    with pytest.raises(ValueError, match=error):
-        run_copy(str(TEMPLATE), tmp_path / "dst", data=answers, defaults=True, vcs_ref="HEAD")
+def test_a_refused_job_means_the_minutes_are_used_up(pick_runner, reruns, previous, attempt, used_up):
+    github = FakeGitHub(
+        {
+            "actions/workflows/reruns.yml/runs": {"workflow_runs": [{"id": 3}]},
+            "actions/runs/3/jobs": {"jobs": reruns},
+            "actions/runs/7/attempts/1/jobs": {"jobs": previous},
+        }
+    )
+
+    assert pick_runner.minutes_used_up(github, "7", attempt, datetime.date(2030, 5, 9)) is used_up
+    assert "created=%3E%3D2030-05-01" in github.paths[0]
 
 
-def test_copy_message_warns_about_fork_pull_requests_only_when_self_hosted():
-    copier_yml = yaml.safe_load((TEMPLATE / "copier.yml").read_text())
-    env = Environment(**{key: value for key, value in copier_yml["_envops"].items() if key != "keep_trailing_newline"})
-    template = env.from_string(copier_yml["_message_after_copy"])
-    answers = {"frontend": "none", "auto_update": False, "project_type": "generic", "dockerfile": False}
+def test_busy_counts_other_runs_active_jobs_but_not_their_choosers(pick_runner):
+    def job(status, label, name="job"):
+        return {"status": status, "labels": [label], "name": name}
 
-    message = template.render(**answers, self_hosted=True)
-    assert "gh variable set CI_RUNNER --body" in message
-    assert "pull requests from forks would then run on your runners" in message
-    assert "can publish images" not in message
-    assert template.render(**answers, self_hosted=False).strip() == ""
+    github = FakeGitHub(
+        {
+            "actions/runs?status=queued": {"workflow_runs": [{"id": 1}]},
+            "actions/runs?status=in_progress": {"workflow_runs": [{"id": 2}, {"id": 7}]},
+            "actions/runs?status=waiting": {"workflow_runs": [{"id": 1}]},
+            "actions/runs/1/jobs": {"jobs": [job("queued", "team-ci-docker-amd64")]},
+            "actions/runs/2/jobs": {
+                "jobs": [
+                    job("in_progress", "ci-docker-amd64"),
+                    job("completed", "ci-arm64"),
+                    job("in_progress", "ci-arm64-main", "runner / choose runner"),
+                ]
+            },
+        }
+    )
+
+    assert pick_runner.busy(github, "7") == Counter({"ci-docker-amd64": 2})
+
+
+@pytest.mark.parametrize(
+    ("private", "label"), [("true", "ci-arm64"), ("false", "ubuntu-24.04-arm"), ("", "ubuntu-24.04-arm")]
+)
+def test_an_api_failure_keeps_a_private_repository_on_its_pool(pick_runner, monkeypatch, capsys, private, label):
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("PRIVATE", private)
+
+    def fail(self, path):
+        raise urllib.error.URLError("down")
+
+    monkeypatch.setattr(pick_runner.GitHub, "get", fail)
+
+    assert pick_runner.main(["pick_runner.py", "ci-arm64"]) == 0
+    assert capsys.readouterr().out.split() == [label]
+
+
+def test_pick_runner_finds_its_jobs_by_name(copie, pick_runner):
+    result = workflows(copie.copy(extra_answers=SELF_HOSTED))
+
+    assert result["reruns.yml"]["jobs"]["used-up"]["name"] == pick_runner.MARK_JOB
+    assert f"runner / {result['runner.yml']['jobs']['pick']['name']}".endswith(pick_runner.CHOOSER_SUFFIX)

@@ -94,10 +94,8 @@ docker build -t {{ name }} .
 docker run --rm {{ name }}
 ```
 
-{%     if shared_image_push %}
-CI builds the image when a PR changes it. Every push to main publishes it for `linux/amd64` and
-`linux/arm64` through the shared push workflow, tagged with the full commit SHA
-([Self-hosted platform](#self-hosted-platform)).
+{%     if self_hosted and image_push %}
+CI builds the image when a PR changes it and publishes it from main ([Image publishing](#image-publishing)).
 {%     else %}
 CI builds the image when a PR changes it and publishes it to the GitHub Container Registry
 (`ghcr.io/<owner>/<repo>`) from main, skipping any build whose inputs are already published. Each
@@ -111,45 +109,46 @@ in its package settings if it should be public.
 
 ### Runners
 
-CI runs on GitHub's runners until a repository variable names your own:
+In a private repository, CI runs on your own runners first and on GitHub's when they are full. Each
+workflow starts with a short job on your runners, `.github/workflows/runner.yml`, which runs
+`scripts/pick_runner.py`: a pool takes a job while this repository's queued and running jobs there are
+fewer than it runs at once, else GitHub's runner of the same architecture does.
 
-```bash
-gh variable set CI_RUNNER --body <runner label>
-gh variable set CI_RUNNER_DOCKER --body <runner label>
-```
+- **Your runners are off:** every job waits, because the choice is made there.
+- **GitHub's included minutes are used up:** `.github/workflows/reruns.yml` runs the workflow again on
+  your runners, and fails on purpose. That failure keeps every job there until the month turns.
+- **A runner stops under a job:** the same workflow retries the failed jobs, up to twice.
+- **The repository is public:** every job runs on GitHub's runners, so a fork's pull request never
+  reaches yours.
 
-`CI_RUNNER` is for ordinary jobs and `CI_RUNNER_DOCKER` for the jobs that need a Docker daemon or
-root (the secret scan, image builds, Playwright's browser install). Each is independent: leave one
-unset and its jobs stay on GitHub's runners.
-
-- The fallback applies only while the variable is unset. A variable that names runners which are
-  offline, or which refuse this repository, leaves jobs queued or failing; they do not move to
-  GitHub's runners.
-- `gh variable delete CI_RUNNER` (or `CI_RUNNER_DOCKER`) returns new runs to GitHub's runners.
-- On a public repository, a pull request from a fork runs its code on your runners. Before setting
-  a variable there, make the runners refuse fork pull requests, or set the repository's Actions
-  setting to require approval for all outside collaborators and approve each run only after
-  reading its changes.
-{%     if shared_image_push %}
+The pools and their sizes are template answers: change them with
+`uvx copier update --data 'runner_pools=...'`.
+{%     if image_push %}
 
 ### Image publishing
 
-`.github/workflows/image.yml` publishes through the reusable workflow
-`{{ image_push_workflow }}`. That workflow holds the registry login: this repository stores no registry credential and passes
-no secrets, only an OIDC token (`id-token: write`) that proves which workflow is calling. The
-shared workflow fixes the tag to the full commit SHA, so this repository cannot choose or
-overwrite a tag.
+A push to main that passes every other CI job publishes the image as
+`<registry>/<owner>/{{ image_name }}:<commit SHA>` (`.github/workflows/push-image.yml`). Every push
+publishes, so that a deploy tool finds an image for any commit, and a commit's tag never moves.
 
-It is the one `uses:` not pinned by commit SHA; `.github/zizmor.yml` allows a branch or tag
-reference for `{{ image_push_workflow.split('/')[:2] | join('/') }}` and nothing else.
-Whoever can change `{{ image_push_workflow.split('@')[1] }}` in that repository can publish images
-under your name, so protect it: require pull requests and allow no bypass.
+Set these repository variables first; none of them is a secret:
+
+| Variable | Value |
+| --- | --- |
+| `IMAGE_PUSH_REGISTRY` | the registry's host name |
+| `TS_IMAGE_PUSH_CLIENT_ID` | client ID of the Tailscale federated identity the job joins the tailnet with |
+| `TS_IMAGE_PUSH_AUDIENCE` | that identity's audience |
+| `TS_IMAGE_PUSH_TAG` | the tailnet tag the job gets, such as `tag:ci` |
+
+The repository stores no registry credential: the registry (Artifact Keeper) and Tailscale each check
+GitHub's ID token for the run. Both must trust pushes to main of this repository or its owner, the
+registry with the audience `https://<registry>`. So whoever can push to main can publish images.
 
 ### Deploying with doorstep
 
-`deploy/doorstep-app.yaml` holds one `apps` entry for doorstep, a deployment engine for Argo CD
-that pins each green commit's image digest in a GitOps repository. Replace the names in capitals and paste the entry into that
-repository's doorstep configuration. Nothing in this repository reads the file.
+`deploy/doorstep-app.yaml` holds one `apps` entry for doorstep, a deployment engine for Argo CD that
+pins each green commit's image digest in a GitOps repository. Replace the names in capitals and paste
+the entry into that repository's doorstep configuration. Nothing in this repository reads the file.
 {%     endif %}
 
 {% endif %}

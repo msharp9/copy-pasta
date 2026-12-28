@@ -105,48 +105,52 @@ changes the workflow.
 
 ### Self-hosted platform
 
-Answer yes to `self_hosted` and every CI job's `runs-on` reads a repository variable, falling back
-to `ubuntu-latest` while it is unset: `CI_RUNNER` for ordinary jobs, `CI_RUNNER_DOCKER` for jobs
-that need a Docker daemon or root (the secret scan, image builds, Playwright's browser install).
-A new project therefore starts on GitHub's runners, and moves when you set a variable:
+Answer yes to `self_hosted` and a private repository's CI runs on your own runners first, with
+GitHub's as overflow. It's off by default, and the generated files are unchanged when it is off. A
+public repository keeps GitHub's runners even with it on, so a fork's pull request never runs on yours.
+
+| Question | Answer |
+| --- | --- |
+| `runner_pools` | your runner labels and how many jobs each runs at once, such as `ci-amd64=4 ci-amd64-main=2`; the first runs the ordinary jobs |
+| `docker_pools` | the same for runners with a Docker daemon and root, such as `ci-docker-amd64=1`; the first runs the secret scan, the pull request image build and Playwright |
+| `image_push` | publish the root `Dockerfile`'s image to your private registry (default: yes with `dockerfile`) |
+| `image_push_needs` | the ids of CI jobs you added yourself that must pass before the push |
+| `image_platforms` | `linux/amd64`, `linux/arm64` or both; each needs a Docker pool of its architecture |
+
+A label ends in `-amd64` or `-arm64`, which decides GitHub's runner for the overflow. A pool may have a
+twin named after it with `-main` at the end: it takes pushes to main, so they don't queue behind pull
+requests. The runners need `python3`, `gh` and `jq`, and the Docker ones `docker` with buildx.
+
+The project gets:
+
+- `runner.yml` and `scripts/pick_runner.py`, which choose a runner for each job: the pool while it has
+  room for this repository's jobs, else GitHub.
+- `reruns.yml`, which runs a workflow again on your runners when GitHub refuses it because the month's
+  included minutes are used up, and retries jobs whose runner was stopped under them.
+- With `image_push`, `push-image.yml`: once every other CI job has passed on main, it builds each platform
+  on a runner of that architecture and pushes `<registry>/<owner>/<name>:<commit SHA>`. There is no path
+  filter, so a deploy tool finds an image for any commit, and a commit's tag never moves. With
+  `dockerfile`, `image.yml` then only builds pull requests. `image_push` also works without the
+  template's Dockerfile, for a project that has its own.
+- With `image_push`, `deploy/doorstep-app.yaml`: one `apps` entry for doorstep, a deployment engine for
+  Argo CD, with placeholders in capitals, to paste into your GitOps repository.
+
+`push-image.yml` is written for [Artifact Keeper](https://github.com/artifact-keeper/artifact-keeper)
+reached over Tailscale. It reads four repository variables and fails with their names when one is
+missing: `IMAGE_PUSH_REGISTRY` (the registry's host name), `TS_IMAGE_PUSH_CLIENT_ID` and
+`TS_IMAGE_PUSH_AUDIENCE` (the Tailscale federated identity) and `TS_IMAGE_PUSH_TAG` (the tailnet tag
+the job gets). No credential is stored: both services check GitHub's ID token, so they must trust
+pushes to main of the repository, or of every repository its owner has. The registry's OIDC audience
+is `https://<registry>`.
+
+To opt in an existing project:
 
 ```bash
-gh variable set CI_RUNNER --body <runner label>
-gh variable set CI_RUNNER_DOCKER --body <runner label>
+uvx copier update --data self_hosted=true --data 'runner_pools=...' --data 'docker_pools=...'
 ```
 
-The fallback applies only while a variable is unset: one that names runners which are offline, or
-which refuse the repository, leaves jobs queued or failing. Deleting the variable returns new runs
-to GitHub's runners. It's off by default, and the generated files are unchanged when it is off.
-
-**On a public repository, pull requests from forks would run on your runners.** Set a variable
-there only if the runners refuse fork pull requests, or the repository requires approval for all
-outside collaborators' workflow runs and you read each change before approving.
-
-With `dockerfile` as well, the project asks for `image_push_workflow`: your own reusable workflow
-that builds and pushes an image, as `owner/repo/.github/workflows/file.yml@ref`. `image.yml` then
-replaces its ghcr publish job with a call to that workflow on every push to main, with
-`contents: read` and `id-token: write` and no secrets, so the registry login stays in the shared
-workflow. The call passes `image` (the project name, lowercased, with other characters as `-`),
-`context`, `dockerfile` and `platforms` (`linux/amd64,linux/arm64`); the shared workflow is
-expected to tag the image with the full commit SHA. Every push publishes, with no path filter, so
-that a deploy tool can resolve `<image>:<commit sha>` for any commit. Pull requests still build
-only when the image's inputs change.
-
-That call is the one `uses:` the template does not pin by commit SHA. The generated
-`.github/zizmor.yml` allows a branch or tag reference for that one `owner/repo` and keeps
-`hash-pin` for everything else. Whoever can change that ref can publish images under your name,
-so protect it.
-
-The project also gets `deploy/doorstep-app.yaml`: one `apps` entry for doorstep, a deployment
-engine for Argo CD, with placeholders in capitals, to paste into your GitOps repository's doorstep
-configuration. Go projects get the runner variables only;
-they have no Dockerfile yet.
-
-To opt in an existing project, run `uvx copier update --data self_hosted=true`, adding
-`--data image_push_workflow=...` when it has a Dockerfile. An update leaves the project's existing
-`README.md` alone, so it gains no "Self-hosted platform" section; the update prints the runner
-commands and the warnings above instead.
+An update leaves the project's `README.md` alone, so it gains no "Self-hosted platform" section; the
+update prints the variables to set instead.
 
 ## Development
 

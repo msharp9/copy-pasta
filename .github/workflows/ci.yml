@@ -32,14 +32,14 @@ jobs:
           uv run copier copy --defaults --vcs-ref=HEAD --data backend=fastapi --data frontend=vite-react . test_spa
           uv run copier copy --defaults --vcs-ref=HEAD --data dockerfile=true . test_docker
           uv run copier copy --defaults --vcs-ref=HEAD --data self_hosted=true --data dockerfile=true \
-            --data image_push_workflow=example-owner/example-workflows/.github/workflows/push-image.yml@main . test_selfhosted
+            --data 'runner_pools=ci-amd64=4 ci-amd64-main=2' --data 'docker_pools=ci-docker-amd64=1 ci-docker-arm64=1' \
+            --data image_platforms=linux/amd64,linux/arm64 . test_selfhosted
       - name: Lint code
         run: |
           uv run j2lint template --ignore S6
           uv run yamllint . --no-warnings
           uv run zizmor .github test_template/.github test_generic/.github test_go/.github test_web/.github \
-            test_spa/.github test_docker/.github
-          uv run zizmor --config test_selfhosted/.github/zizmor.yml test_selfhosted/.github
+            test_spa/.github test_docker/.github test_selfhosted/.github
       - name: Run Format and Lint Checks
         run: |
           uv run ruff check .
@@ -129,7 +129,8 @@ jobs:
           uv sync
           uv run copier copy --defaults --vcs-ref=HEAD --data dockerfile=true . test_docker
           uv run copier copy --defaults --vcs-ref=HEAD --data self_hosted=true --data dockerfile=true \
-            --data image_push_workflow=example-owner/example-workflows/.github/workflows/push-image.yml@main . test_selfhosted
+            --data 'runner_pools=ci-amd64=4 ci-amd64-main=2' --data 'docker_pools=ci-docker-amd64=1 ci-docker-arm64=1' \
+            --data image_platforms=linux/amd64,linux/arm64 . test_selfhosted
       - name: Lint the generated projects' workflows and scripts
         run: |
           for project in test_docker test_selfhosted; do

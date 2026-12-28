@@ -1,0 +1,109 @@
+{# j2lint: disable=jinja-variable-lower-case #}
+---
+name: reruns
+
+"on":
+  workflow_run: # zizmor: ignore[dangerous-triggers] nothing from the triggering run is checked out or run
+    workflows: [{{ 'CI, Image' if image_push and project_type == 'python' and dockerfile else 'CI' }}]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  check:
+    if: github.event.repository.private && github.event.workflow_run.conclusion == 'failure'
+    runs-on: {{ runner_pools.split('=')[0] }}
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    outputs:
+      refused: {{ "${{ steps.check.outputs.refused }}" }}
+      bumped: {{ "${{ steps.check.outputs.bumped }}" }}
+      current: {{ "${{ steps.check.outputs.current }}" }}
+    steps:
+      - name: Jobs refused or bumped
+        id: check
+        env:
+          GH_TOKEN: {{ "${{ github.token }}" }}
+          GH_REPO: {{ "${{ github.repository }}" }}
+          RUN_ID: {{ "${{ github.event.workflow_run.id }}" }}
+          ATTEMPT: {{ "${{ github.event.workflow_run.run_attempt }}" }}
+          HEAD_SHA: {{ "${{ github.event.workflow_run.head_sha }}" }}
+          HEAD_BRANCH: {{ "${{ github.event.workflow_run.head_branch }}" }}
+        run: |
+          failed=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "failure") | [.id, (.runner_name // ""), (.steps | length), (.labels[0] // ""), .name] | map(tostring) | join("\u001f")')
+          refused='' bumped=''
+          # Not a tab: read collapses repeated whitespace and would lose an empty runner name.
+          while IFS=$'\x1f' read -r id runner steps label name; do
+            [ -n "$id" ] || continue
+            messages=$(gh api "repos/$GH_REPO/check-runs/$id/annotations" --jq '.[].message')
+            if [ -z "$runner" ] && [ "$steps" = 0 ] && grep -q 'spending limit' <<<"$messages"; then
+              refused+="${refused:+, }$name"
+            elif [[ $label != ubuntu-* ]] && ! grep -q 'exceeded the maximum execution time' <<<"$messages" &&
+              grep -qE '^The operation was canceled\.$|lost communication with the server' <<<"$messages"; then
+              bumped+="${bumped:+, }$name"
+            fi
+          done <<<"$failed"
+          current=$(gh api "repos/$GH_REPO/branches/$HEAD_BRANCH" --jq .commit.sha 2>/dev/null || true)
+          [ "$current" = "$HEAD_SHA" ] && current=true || current=false
+          echo "Refused: ${refused:-none}. Bumped: ${bumped:-none}. Commit still its branch's head: $current"
+          {
+            echo "refused=$refused"
+            echo "bumped=$bumped"
+            echo "current=$current"
+          } >> "$GITHUB_OUTPUT"
+
+  used-up:
+    # Fails on purpose: scripts/pick_runner.py finds this job by its name and failure.
+    name: minutes used up
+    needs: check
+    if: needs.check.outputs.refused != ''
+    runs-on: {{ runner_pools.split('=')[0] }}
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Rerun on your runners, if still current
+        env:
+          GH_TOKEN: {{ "${{ github.token }}" }}
+          GH_REPO: {{ "${{ github.repository }}" }}
+          RUN_ID: {{ "${{ github.event.workflow_run.id }}" }}
+          ATTEMPT: {{ "${{ github.event.workflow_run.run_attempt }}" }}
+          WORKFLOW: {{ "${{ github.event.workflow_run.name }}" }}
+          REFUSED: {{ "${{ needs.check.outputs.refused }}" }}
+          CURRENT: {{ "${{ needs.check.outputs.current }}" }}
+        run: |
+          echo "::error::GitHub refused $REFUSED ($WORKFLOW run $RUN_ID): Actions minutes are used up this month; jobs stay on your runners until it turns"
+          if [ "$ATTEMPT" != 1 ]; then
+            echo "Attempt $ATTEMPT: not rerun again"
+          elif [ "$CURRENT" != true ]; then
+            echo "Its branch has moved on: a newer run supersedes this one; not rerun"
+          else
+            gh run rerun "$RUN_ID"
+            echo "Rerun $WORKFLOW run $RUN_ID"
+          fi
+          exit 1
+
+  bumped:
+    needs: check
+    if: >-
+      needs.check.outputs.bumped != '' && needs.check.outputs.refused == '' &&
+      needs.check.outputs.current == 'true' && github.event.workflow_run.run_attempt < 3
+    runs-on: {{ runner_pools.split('=')[0] }}
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Rerun the failed jobs
+        env:
+          GH_TOKEN: {{ "${{ github.token }}" }}
+          GH_REPO: {{ "${{ github.repository }}" }}
+          RUN_ID: {{ "${{ github.event.workflow_run.id }}" }}
+          WORKFLOW: {{ "${{ github.event.workflow_run.name }}" }}
+          BUMPED: {{ "${{ needs.check.outputs.bumped }}" }}
+        run: |
+          echo "::notice::$BUMPED lost its runner ($WORKFLOW run $RUN_ID); rerunning the failed jobs"
+          gh run rerun "$RUN_ID" --failed

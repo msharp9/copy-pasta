@@ -1,0 +1,167 @@
+"""Choose a runner label for each CI job.
+
+Pass one pool name per job, without ``-main``::
+
+    pick_runner.py POOL...
+
+Print one label per line. In a private repository a job runs on its pool while the
+repository's queued and running jobs there are fewer than the pool runs at once, else on
+GitHub's runner of the same architecture. Jobs stay on the pool if the GitHub API is
+unavailable or the spending limit is reached. A public repository gets GitHub's runners
+only, because anyone can open a pull request that runs code there.
+
+Read GitHub workflow metadata and ``GITHUB_TOKEN`` with ``actions: read``.
+"""
+
+import datetime
+import http.client
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+from collections import Counter
+
+# Jobs each pool runs at once. A pool's -main twin, if it has one, takes pushes to main.
+CAPACITY = {
+{% for pool in runner_pools.split() + docker_pools.split() %}
+    "{{ pool.split('=')[0] }}": {{ pool.split('=')[1] }},
+{% endfor %}
+}
+GITHUB_RUNNER = {"amd64": "ubuntu-24.04", "arm64": "ubuntu-24.04-arm"}
+MINUTES_WORKFLOW = "reruns.yml"
+# The job in that workflow that fails only when GitHub refused a job for the spending limit.
+MARK_JOB = "minutes used up"
+CHOOSER_SUFFIX = " / choose runner"
+ACTIVE = {"queued", "in_progress", "waiting", "pending", "requested"}
+
+
+class GitHub:
+    def __init__(self, token: str, repo: str, api: str = "https://api.github.com"):
+        self.token, self.repo, self.api = token, repo, api.rstrip("/")
+
+    def get(self, path: str) -> dict:
+        request = urllib.request.Request(
+            f"{self.api}/repos/{self.repo}/{path}",
+            headers={
+                "Authorization": f"Bearer {self.token}",
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+            },
+        )
+        with urllib.request.urlopen(request, timeout=20) as response:
+            return json.load(response)
+
+
+def refused(job: dict) -> bool:
+    """Return whether GitHub never started the job (no runner, no steps): the spending limit."""
+    return job.get("conclusion") == "failure" and not job.get("runner_name") and not job.get("steps")
+
+
+def minutes_used_up(gh: GitHub, run_id: str, attempt: int, today: datetime.date) -> bool:
+    month = today.replace(day=1).isoformat()
+    try:
+        failed = gh.get(f"actions/workflows/{MINUTES_WORKFLOW}/runs?status=failure&created=%3E%3D{month}&per_page=20")[
+            "workflow_runs"
+        ]
+        for run in failed:
+            jobs = gh.get(f"actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
+            if any(job.get("name") == MARK_JOB and job.get("conclusion") == "failure" for job in jobs):
+                return True
+    except urllib.error.HTTPError as error:
+        if error.code != 404:  # 404: the workflow isn't on main yet
+            raise
+    if attempt > 1:
+        jobs = gh.get(f"actions/runs/{run_id}/attempts/{attempt - 1}/jobs?per_page=100")["jobs"]
+        return any(refused(job) for job in jobs)
+    return False
+
+
+def pool_of(label: str) -> str:
+    """Return the pool a ``runs-on`` label asks for.
+
+    A job may name a scale set (``<target>-<pool>``) in place of its pool.
+    """
+    if label in CAPACITY:
+        return label
+    for pool in sorted(CAPACITY, key=len, reverse=True):
+        if label.endswith(f"-{pool}"):
+            return pool
+    return label
+
+
+def busy(gh: GitHub, run_id: str) -> Counter:
+    """Count jobs queued or running per pool in this repository's other runs."""
+    counts: Counter = Counter()
+    seen = set()
+    for status in ("queued", "in_progress", "waiting"):
+        for run in gh.get(f"actions/runs?status={status}&per_page=100")["workflow_runs"]:
+            if str(run["id"]) == run_id or run["id"] in seen:
+                continue
+            seen.add(run["id"])
+            for job in gh.get(f"actions/runs/{run['id']}/jobs?filter=latest&per_page=100")["jobs"]:
+                name = job.get("name", "")
+                if name.endswith(CHOOSER_SUFFIX):
+                    continue
+                if job.get("status") in ACTIVE:
+                    counts.update(pool_of(label) for label in job.get("labels") or [])
+    return counts
+
+
+def github_runner(pool: str) -> str:
+    return GITHUB_RUNNER[pool.rsplit("-", 1)[1]]
+
+
+def pick(pools: list[str], main: bool, used_up: bool, load: Counter) -> list[str]:
+    room = Counter()
+    runners = []
+    for pool in pools:
+        if pool not in CAPACITY or pool.endswith("-main"):
+            raise SystemExit(f"pick_runner.py: unknown pool {pool!r} (one of {', '.join(CAPACITY)}, without -main)")
+        twin = f"{pool}-main"
+        label = twin if main and twin in CAPACITY else pool
+        if label not in room:
+            room[label] = CAPACITY[label] - load[label]
+        if used_up or room[label] > 0:
+            room[label] -= 1
+            runners.append(label)
+        else:
+            runners.append(github_runner(pool))
+    return runners
+
+
+def main(argv: list[str]) -> int:
+    pools = argv[1:]
+    if not pools:
+        print(__doc__, file=sys.stderr)
+        return 2
+    env = os.environ
+    if env.get("PRIVATE") != "true":
+        print("\n".join(github_runner(pool) for pool in pools))
+        return 0
+    main_push = env.get("GITHUB_EVENT_NAME") == "push" and env.get("GITHUB_REF") == "refs/heads/main"
+    run_id = env.get("GITHUB_RUN_ID", "")
+    attempt = int(env.get("GITHUB_RUN_ATTEMPT") or 1)
+    gh = GitHub(
+        env["GITHUB_TOKEN"],
+        env["GITHUB_REPOSITORY"],
+        env.get("GITHUB_API_URL", "https://api.github.com"),
+    )
+    try:
+        used_up = minutes_used_up(gh, run_id, attempt, datetime.datetime.now(datetime.UTC).date())
+        load = Counter() if used_up else busy(gh, run_id)
+        why = "GitHub's minutes are used up this month" if used_up else f"load {dict(load) or 'none'}"
+    except (OSError, http.client.HTTPException, KeyError, ValueError) as error:
+        print(
+            f"::warning::pick_runner.py: GitHub's API failed ({error}); every job stays on its pool",
+            file=sys.stderr,
+        )
+        used_up, load, why = True, Counter(), "GitHub's API failed"
+    runners = pick(pools, main_push, used_up, load)
+    print(f"pick_runner.py: {why}: {', '.join(runners)}", file=sys.stderr)
+    print("\n".join(runners))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
