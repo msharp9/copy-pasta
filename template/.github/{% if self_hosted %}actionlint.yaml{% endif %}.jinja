@@ -1,0 +1,6 @@
+---
+self-hosted-runner:
+  labels:
+{% for pool in runner_pools.split() + docker_pools.split() %}
+    - {{ pool.split('=')[0] }}
+{% endfor %}

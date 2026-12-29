@@ -1,0 +1,47 @@
+{# j2lint: disable=jinja-variable-lower-case #}
+{% set pool = runner_pools.split('=')[0] %}
+{% set twin = " || github.event_name == 'push' && '" ~ pool ~ "-main'" if (' ' ~ pool ~ '-main=') in ' ' ~ runner_pools else '' %}
+{% set chooser = "${{ !github.event.repository.private && 'ubuntu-24.04'" ~ twin ~ " || '" ~ pool ~ "' }}" %}
+---
+name: runner
+
+"on":
+  workflow_call:
+    inputs:
+      pool:
+        description: A pool in scripts/pick_runner.py, without -main
+        type: string
+        required: true
+    outputs:
+      label:
+        description: The runner label for runs-on
+        value: {{ "${{ jobs.pick.outputs.label }}" }}
+
+permissions: {}
+
+jobs:
+  pick:
+    name: choose runner # scripts/pick_runner.py finds these jobs by this name
+    # On your runners, so that choosing works when GitHub's included minutes are used up.
+    runs-on: {{ chooser }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      label: {{ "${{ steps.pick.outputs.label }}" }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/pick_runner.py
+          sparse-checkout-cone-mode: false
+      - name: Pick the runner
+        id: pick
+        env:
+          GITHUB_TOKEN: {{ "${{ github.token }}" }}
+          PRIVATE: {{ "${{ github.event.repository.private }}" }}
+          POOL: {{ "${{ inputs.pool }}" }}
+        run: |
+          label=$(python3 -I scripts/pick_runner.py "$POOL")
+          echo "label=$label" >> "$GITHUB_OUTPUT"

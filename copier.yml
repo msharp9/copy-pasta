@@ -80,6 +80,85 @@ dockerfile:
   when: "{{ project_type == 'python' }}"
   help: Add a multi-stage Dockerfile (uv, digest-pinned base images, non-root user) and a .dockerignore?
 
+self_hosted:
+  type: bool
+  default: false
+  help: Run CI on your own self-hosted runners first, with GitHub's as overflow? (in private repositories only)
+
+runner_pools:
+  type: str
+  default: ""
+  when: "{{ self_hosted }}"
+  help: >-
+    Your runner labels and how many jobs each runs at once, the one for ordinary jobs first, e.g.
+    ci-amd64=4 ci-amd64-main=2 (labels end in -amd64 or -arm64; a -main twin takes pushes to main)
+  validator: >-
+    {% if not runner_pools | regex_search('\\A[a-z0-9]+(-[a-z0-9]+)*-(amd64|arm64)=[1-9][0-9]*( [a-z0-9]+(-[a-z0-9]+)*-(amd64|arm64)(-main)?=[1-9][0-9]*)*\\Z') %}
+    runner_pools must look like ci-amd64=4 ci-amd64-main=2
+    {% endif %}
+    {% for pool in runner_pools.split() if '-main=' in pool and (' ' ~ pool.split('-main=')[0] ~ '=') not in ' ' ~ runner_pools %}
+    runner_pools: {{ pool.split('=')[0] }} needs {{ pool.split('-main=')[0] }} too
+    {% endfor %}
+
+docker_pools:
+  type: str
+  default: ""
+  when: "{{ self_hosted }}"
+  help: >-
+    The same for your runners with a Docker daemon and root, e.g. ci-docker-amd64=1 (an image build
+    uses the one of its architecture; other jobs that need Docker use the first)
+  validator: >-
+    {% if not docker_pools | regex_search('\\A[a-z0-9]+(-[a-z0-9]+)*-(amd64|arm64)=[1-9][0-9]*( [a-z0-9]+(-[a-z0-9]+)*-(amd64|arm64)(-main)?=[1-9][0-9]*)*\\Z') %}
+    docker_pools must look like ci-docker-amd64=4 ci-docker-amd64-main=2
+    {% endif %}
+    {% for pool in docker_pools.split() if '-main=' in pool and (' ' ~ pool.split('-main=')[0] ~ '=') not in ' ' ~ docker_pools %}
+    docker_pools: {{ pool.split('=')[0] }} needs {{ pool.split('-main=')[0] }} too
+    {% endfor %}
+    {% for pool in docker_pools.split() if (' ' ~ pool.split('=')[0] ~ '=') in ' ' ~ runner_pools %}
+    docker_pools: {{ pool.split('=')[0] }} is in runner_pools already
+    {% endfor %}
+
+image_push:
+  type: bool
+  default: "{{ self_hosted and project_type == 'python' and dockerfile }}"
+  when: "{{ self_hosted }}"
+  help: Build the Dockerfile on every push to main and push the image to your private registry (Artifact Keeper, over Tailscale)?
+
+image_platforms:
+  type: str
+  default: linux/amd64
+  choices:
+    - linux/amd64
+    - linux/arm64
+    - linux/amd64,linux/arm64
+  when: "{{ self_hosted and image_push }}"
+  help: Which platforms should the image run on?
+  validator: >-
+    {% for platform in image_platforms.split(',') %}
+    {% if ('-' ~ platform.split('/')[1] ~ '=') not in docker_pools %}
+    image_platforms: {{ platform }} needs a pool of its architecture in docker_pools
+    {% endif %}
+    {% endfor %}
+
+image_push_needs:
+  type: str
+  default: ""
+  when: "{{ self_hosted and image_push }}"
+  help: Which CI jobs of your own must pass before the push, by id, e.g. "e2e docs" (the template's own jobs always must)?
+  validator: >-
+    {% if image_push_needs and not image_push_needs | regex_search('\\A[A-Za-z_][A-Za-z0-9_-]*( [A-Za-z_][A-Za-z0-9_-]*)*\\Z') %}
+    image_push_needs must be CI job ids separated by single spaces
+    {% endif %}
+
+image_name:
+  type: str
+  default: "{{ name | lower | regex_replace('[^a-z0-9]+', '-') | trim('-') or 'app' }}"
+  when: false
+  validator: >-
+    {% if not image_name | regex_search('\\A[a-z0-9]+(-[a-z0-9]+)*\\Z') %}
+    image_name must be lowercase letters and digits separated by single hyphens
+    {% endif %}
+
 _message_after_copy: |
   {% if frontend != 'none' %}
   Generate the frontend lockfile and commit it before pushing; CI runs npm ci:
@@ -92,6 +171,17 @@ _message_after_copy: |
   {% if project_type == 'python' and dockerfile %}
   Run `uv lock` and commit uv.lock before `docker build`; the Dockerfile installs from the lock and fails without it.
   {% endif %}
+  {% if self_hosted %}
+  In a private repository every CI job waits until a runner with the label {{ runner_pools.split('=')[0] }} is
+  registered for it. Details: https://github.com/msharp9/copy-pasta#self-hosted-platform
+  {% endif %}
+  {% if self_hosted and image_push %}
+  Pushing the image needs four repository variables; until they are set, the push-image job fails on main:
+    gh variable set IMAGE_PUSH_REGISTRY --body <registry host>
+    gh variable set TS_IMAGE_PUSH_CLIENT_ID --body <client ID of the Tailscale federated identity>
+    gh variable set TS_IMAGE_PUSH_AUDIENCE --body <audience of the Tailscale federated identity>
+    gh variable set TS_IMAGE_PUSH_TAG --body <tailnet tag for the job, e.g. tag:ci>
+  {% endif %}
 
 _message_after_update: |
   If this update replaced .pre-commit-config.yml with prek.toml, move any hooks you added there into
@@ -100,6 +190,18 @@ _message_after_update: |
   {% if frontend != 'none' %}
   If this update changed frontend/package.json, refresh the lockfile and commit it; CI runs npm ci:
     cd frontend && npm install
+  {% endif %}
+  {% if self_hosted %}
+  self_hosted is on. In a private repository every CI job waits until a runner with the label
+  {{ runner_pools.split('=')[0] }} is registered for it. An update never adds the "Self-hosted platform" section to
+  an existing README.md; read https://github.com/msharp9/copy-pasta#self-hosted-platform
+  {% endif %}
+  {% if self_hosted and image_push %}
+  Pushing the image needs four repository variables; until they are set, the push-image job fails on main:
+    gh variable set IMAGE_PUSH_REGISTRY --body <registry host>
+    gh variable set TS_IMAGE_PUSH_CLIENT_ID --body <client ID of the Tailscale federated identity>
+    gh variable set TS_IMAGE_PUSH_AUDIENCE --body <audience of the Tailscale federated identity>
+    gh variable set TS_IMAGE_PUSH_TAG --body <tailnet tag for the job, e.g. tag:ci>
   {% endif %}
 
 _exclude:
