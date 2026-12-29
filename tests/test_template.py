@@ -71,6 +71,17 @@ RUNNER_POOLS = "ci-arm64=3 ci-arm64-main=2 ci-amd64=4"
 DOCKER_POOLS = "ci-docker-amd64=1 ci-docker-amd64-main=1 ci-docker-arm64=2"
 SELF_HOSTED = {"self_hosted": True, "runner_pools": RUNNER_POOLS, "docker_pools": DOCKER_POOLS}
 IMAGE_PUSH = {**SELF_HOSTED, "dockerfile": True, "image_platforms": "linux/amd64,linux/arm64"}
+IMAGES = [
+    {"name": "shop-api"},
+    {
+        "name": "shop-web",
+        "context": "web",
+        "dockerfile": "docker/web.Dockerfile",
+        "platforms": "linux/amd64",
+        "build_args": ["API_URL=/api", 'TITLE=The $HOME "shop" `x`', "EMPTY="],
+    },
+]
+SEVERAL_IMAGES = {**SELF_HOSTED, "image_push": True, "image_platforms": "linux/amd64,linux/arm64", "images": IMAGES}
 RUNNER = "${{ needs.runner.outputs.label }}"
 DOCKER_RUNNER = "${{ needs.docker_runner.outputs.label }}"
 CHOOSER = (
@@ -1100,6 +1111,31 @@ def test_actionlint_knows_every_pool(copie):
         ({**IMAGE_PUSH, "docker_pools": "ci-docker-amd64=1"}, "linux/arm64 needs a pool of its architecture"),
         ({**IMAGE_PUSH, "image_push_needs": "docs, e2e"}, "image_push_needs must be"),
         ({**IMAGE_PUSH, "image_name": "x; evil: y"}, "image_name must be"),
+        ({**IMAGE_PUSH, "images": {"name": "api"}}, "images must be a list"),
+        ({**IMAGE_PUSH, "images": ["api"]}, "each needs a name"),
+        ({**IMAGE_PUSH, "images": [{"context": "web"}]}, "each needs a name"),
+        ({**IMAGE_PUSH, "images": [{"name": "Api"}]}, "each needs a name"),
+        ({**IMAGE_PUSH, "images": [{"name": "api"}, {"name": "api"}]}, "two have the same name"),
+        ({**IMAGE_PUSH, "images": [{"name": "api", "file": "x"}]}, "api has an unknown key file"),
+        ({**IMAGE_PUSH, "images": [{"name": "api", "context": "../x"}]}, "api needs a context path inside"),
+        ({**IMAGE_PUSH, "images": [{"name": "api", "context": "a/.."}]}, "api needs a context path inside"),
+        ({**IMAGE_PUSH, "images": [{"name": "api", "context": "/x"}]}, "api needs a context path inside"),
+        ({**IMAGE_PUSH, "images": [{"name": "api", "context": ""}]}, "api needs a context path inside"),
+        ({**IMAGE_PUSH, "images": [{"name": "api", "dockerfile": "x; y"}]}, "api needs a dockerfile path inside"),
+        ({**IMAGE_PUSH, "images": [{"name": "api", "platforms": "linux/386"}]}, "api needs platforms to be"),
+        (
+            {**SEVERAL_IMAGES, "docker_pools": "ci-docker-amd64=1", "image_platforms": "linux/amd64"}
+            | {"images": [{"name": "api", "platforms": "linux/arm64"}]},
+            "api for linux/arm64 needs a pool of its architecture",
+        ),
+        ({**IMAGE_PUSH, "images": [{"name": "api", "build_args": {"A": "b"}}]}, "api needs build_args to be a list"),
+        ({**IMAGE_PUSH, "images": [{"name": "api", "build_args": ["A"]}]}, "each build argument to be NAME=value"),
+        ({**IMAGE_PUSH, "images": [{"name": "api", "build_args": ["A=b'c"]}]}, "each build argument to be NAME=value"),
+        ({**IMAGE_PUSH, "images": [{"name": "api", "build_args": ["A=b\nc"]}]}, "each build argument to be NAME=value"),
+        (
+            {**IMAGE_PUSH, "images": [{"name": "api", "build_args": ["A=${{ secrets.A }}"]}]},
+            "each build argument to be NAME=value",
+        ),
     ],
 )
 def test_self_hosted_answers_are_checked(tmp_path, answers, error):
@@ -1143,8 +1179,9 @@ def step(job, name):
     return next(step for step in job["steps"] if step.get("name") == name)
 
 
-def test_push_image_builds_before_any_token_exists(copie):
-    workflow = workflows(copie.copy(extra_answers=IMAGE_PUSH))["push-image.yml"]
+@pytest.mark.parametrize("answers", [IMAGE_PUSH, SEVERAL_IMAGES])
+def test_push_image_builds_before_any_token_exists(copie, answers):
+    workflow = workflows(copie.copy(extra_answers=answers))["push-image.yml"]
     jobs = workflow["jobs"]
 
     assert workflow["on"] == {"workflow_call": None}
@@ -1267,6 +1304,128 @@ def test_push_image_never_moves_a_commits_tag(copie, tmp_path, tagged, missing, 
     assert (f"Pin: registry.example/owner/default-name:abc@sha256:{'a' * 64}" in result.stdout) == (code == 0)
 
 
+def run_push_script(result, job, name, tmp_path, docker, **env):
+    fake = tmp_path / "bin/docker"
+    fake.parent.mkdir(exist_ok=True)
+    fake.write_text(docker)
+    fake.chmod(0o755)
+    calls = tmp_path / "calls"
+    calls.unlink(missing_ok=True)
+    env = {
+        "PATH": f"{fake.parent}:{os.environ['PATH']}",
+        "CALLS": str(calls),
+        "REGISTRY": "registry.example",
+        "GITHUB_REPOSITORY_OWNER": "Owner",
+        "GITHUB_SHA": "abc",
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        **env,
+    }
+    script = step(workflows(result)["push-image.yml"]["jobs"][job], name)["run"]
+    done = subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", script], env=env, capture_output=True, text=True, check=False
+    )
+    return done, calls.read_text().splitlines()
+
+
+def test_several_images_build_one_job_each_per_platform(copie, tmp_path):
+    result = copie.copy(extra_answers=SEVERAL_IMAGES)
+    jobs = workflows(result)["push-image.yml"]["jobs"]
+    output = tmp_path / "output"
+    env = {**os.environ, "PRIVATE": "false", "GITHUB_OUTPUT": str(output)}
+    script = step(jobs["plan"], "Pick the runners")["run"]
+
+    subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=result.project_dir, env=env, check=True)
+
+    assert "pick_runner.py ci-docker-amd64 ci-docker-arm64 ci-docker-amd64)" in script
+    values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    assert json.loads(values["builds"]) == [
+        {"image": "shop-api", "arch": "amd64", "runner": "ubuntu-24.04"},
+        {"image": "shop-api", "arch": "arm64", "runner": "ubuntu-24.04-arm"},
+        {"image": "shop-web", "arch": "amd64", "runner": "ubuntu-24.04"},
+    ]
+    assert jobs["build"]["name"] == "${{ matrix.build.image }} (linux/${{ matrix.build.arch }})"
+    assert jobs["build"]["env"]["IMAGE"] == "${{ matrix.build.image }}"
+    assert set(jobs) == {"plan", "build", "merge"}
+    assert jobs["merge"]["needs"] == ["plan", "build"], "no commit tag before every build has passed"
+
+
+@pytest.mark.parametrize(
+    ("image", "options"),
+    [
+        ("shop-api", ["--file", "Dockerfile", "."]),
+        (
+            "shop-web",
+            ["--file", "docker/web.Dockerfile", "--build-arg", "API_URL=/api"]
+            + ["--build-arg", 'TITLE=The $HOME "shop" `x`', "--build-arg", "EMPTY=", "web"],
+        ),
+    ],
+)
+def test_several_images_build_from_their_own_inputs(copie, tmp_path, image, options):
+    docker = '#!/usr/bin/env bash\nprintf \'%s\\n\' "$@" >> "$CALLS"\n'
+
+    result, calls = run_push_script(
+        copie.copy(extra_answers=SEVERAL_IMAGES), "build", "Build", tmp_path, docker, IMAGE=image, ARCH="arm64"
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert calls == ["build", "--platform", "linux/arm64", "--tag", f"{image}:abc-arm64", *options]
+
+
+def test_an_image_s_dockerfile_is_in_its_context_by_default(copie):
+    images = [{"name": "api"}, {"name": "web", "context": "apps/web"}]
+    text = read(copie.copy(extra_answers={**SEVERAL_IMAGES, "images": images}), ".github/workflows/push-image.yml")
+
+    assert "options=(--file Dockerfile)" in text and "options=(--file apps/web/Dockerfile)" in text
+
+
+FAKE_REGISTRY = """#!/usr/bin/env bash
+echo "$*" >> "$CALLS"
+for last; do :; done
+case "$*" in
+  *create*) touch "$TAGS/$(basename "$5")" ;;
+  *json*) echo '{"digest": "sha256:%s"}' ;;
+  *$BROKEN*) echo "ERROR: 503 Service Unavailable" >&2; exit 1 ;;
+  *) [ -e "$TAGS/$(basename "$last")" ] || { echo "ERROR: $last: not found" >&2; exit 1; } ;;
+esac
+""" % ("a" * 64)
+
+
+@pytest.mark.parametrize(
+    ("tagged", "broken", "created", "code"),
+    [
+        ([], "none", ["shop-api", "shop-web"], 0),
+        (["shop-api"], "none", ["shop-web"], 0),
+        (["shop-api", "shop-web"], "none", [], 0),
+        ([], "shop-web", ["shop-api"], 1),
+    ],
+)
+def test_several_images_never_move_a_commits_tag(copie, tmp_path, tagged, broken, created, code):
+    tags = tmp_path / "tags"
+    tags.mkdir()
+    for image in tagged:
+        (tags / f"{image}:abc").touch()
+
+    result, calls = run_push_script(
+        copie.copy(extra_answers=SEVERAL_IMAGES),
+        "merge",
+        "Merge the platforms into one tag per image",
+        tmp_path,
+        FAKE_REGISTRY,
+        TAGS=str(tags),
+        BROKEN=broken,
+    )
+
+    sources = {"shop-api": ["amd64", "arm64"], "shop-web": ["amd64"]}
+    refs = {image: f"registry.example/owner/{image}:abc" for image in sources}
+    assert result.returncode == code, result.stderr
+    assert [call for call in calls if " create " in call] == [
+        " ".join(["buildx imagetools create -t", refs[image], *(f"{refs[image]}-{arch}" for arch in sources[image])])
+        for image in created
+    ]
+    for image, ref in refs.items():
+        assert (f"Pin: {ref}@sha256:{'a' * 64}" in result.stdout) == (image != broken)
+
+
 def test_image_workflow_only_builds_pull_requests_when_push_image_publishes(copie):
     build = workflows(copie.copy(extra_answers=IMAGE_PUSH))["image.yml"]
     ghcr = workflows(copie.copy(extra_answers={"dockerfile": True}))["image.yml"]
@@ -1317,6 +1476,48 @@ def test_doorstep_stub_requires_every_check_and_the_image(copie, answers):
         "gitops": {"repo": "OWNER/GITOPS_REPOSITORY", "path": "PATH/TO/my-app"},
         "pin": {"kustomize": {"image": "REGISTRY/OWNER/my-app"}},
     }
+
+
+def test_doorstep_stub_lists_several_images_and_all_their_checks(copie):
+    result = copie.copy(extra_answers={**SEVERAL_IMAGES, "name": "shop"})
+
+    [app] = yaml.safe_load(read(result, "deploy/doorstep-app.yaml"))["apps"]
+    assert app == {
+        "name": "shop",
+        "source": {
+            "repo": "OWNER/shop",
+            "required_checks": [
+                *("prek", "pytest", "secrets"),
+                "push-image / shop-api (linux/amd64)",
+                "push-image / shop-api (linux/arm64)",
+                "push-image / shop-web (linux/amd64)",
+                "push-image / merge",
+            ],
+        },
+        "images": [{"repository": "REGISTRY/OWNER/shop-api"}, {"repository": "REGISTRY/OWNER/shop-web"}],
+        "gitops": {"repo": "OWNER/GITOPS_REPOSITORY", "path": "PATH/TO/shop"},
+    }
+    readme = read(result, "README.md")
+    assert "- `shop-api`\n- `shop-web`\n" in readme
+
+
+def test_doorstep_stub_describes_a_list_of_one_as_one_image(copie):
+    result = copie.copy(extra_answers={**SEVERAL_IMAGES, "images": [{"name": "api", "context": "server"}]})
+
+    [app] = yaml.safe_load(read(result, "deploy/doorstep-app.yaml"))["apps"]
+    assert app["image"] == {"repository": "REGISTRY/OWNER/api"}
+    assert app["pin"] == {"kustomize": {"image": "REGISTRY/OWNER/api"}}
+
+
+def test_an_update_keeps_the_images(tmp_path):
+    src, dst = generated_project(tmp_path, SEVERAL_IMAGES)
+    before = (dst / ".github/workflows/push-image.yml").read_text()
+
+    release_template_change(src)
+    run_update(dst, defaults=True, overwrite=True)
+
+    assert (dst / ".github/workflows/push-image.yml").read_text() == before
+    assert yaml.safe_load((dst / ".copier-answers.yml").read_text())["images"] == IMAGES
 
 
 def test_readmes_explain_the_platform_only_when_it_is_on(copie):

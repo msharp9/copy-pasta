@@ -119,6 +119,7 @@ that the repository has no access to them.
 | `image_push` | publish the root `Dockerfile`'s image to your private registry (default: yes with `dockerfile`) |
 | `image_push_needs` | the ids of CI jobs you added yourself that must pass before the push |
 | `image_platforms` | `linux/amd64`, `linux/arm64` or both; each needs a Docker pool of its architecture |
+| `images` | every image, for a project with several ([below](#several-images)); `[]`, the default, is the root `Dockerfile`'s |
 
 A label ends in `-amd64` or `-arm64`, which decides GitHub's runner for the overflow. A pool may have a
 twin named after it with `-main` at the end: it takes pushes to main, so they don't queue behind pull
@@ -157,6 +158,33 @@ uvx copier update --data self_hosted=true --data 'runner_pools=...' --data 'dock
 
 An update leaves the project's `README.md` alone, so it gains no "Self-hosted platform" section; the
 update prints the variables to set instead.
+
+#### Several images
+
+A project that builds more than its root `Dockerfile` lists all its images in `images`, as YAML:
+
+```yaml
+- name: shop-api
+- name: shop-web
+  context: web
+  build_args: ["NEXT_PUBLIC_API_URL=/api"]
+```
+
+| Key | Value |
+| --- | --- |
+| `name` | the image's name in the registry: `<registry>/<owner>/<name>` |
+| `context` | the build context, relative to the project's root (default: `.`) |
+| `dockerfile` | the Dockerfile, relative to the project's root (default: `Dockerfile` in the context) |
+| `platforms` | as `image_platforms`, which is the default |
+| `build_args` | a list of `NAME=value`; they are committed and end up in the image, so never a secret |
+
+On the command line, pass it in one piece:
+`uvx copier update --data 'images=[{name: shop-api}, {name: shop-web, context: web}]'`.
+
+Every push to main builds every image. The checks are `push-image / <name> (<platform>)`, one per image
+and platform, and one `push-image / merge`, which gives the images their commit tags after all builds
+have passed. Require all of them where you deploy: a merge skipped after a failed build counts as passed.
+`deploy/doorstep-app.yaml` lists them, and names the images in doorstep's form for several.
 
 ## Development
 

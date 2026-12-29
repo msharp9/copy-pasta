@@ -140,6 +140,50 @@ image_platforms:
     {% endif %}
     {% endfor %}
 
+images:
+  type: yaml
+  default: []
+  multiline: true
+  when: "{{ self_hosted and image_push }}"
+  help: >-
+    Does the project build anything but the root Dockerfile's image? List every image, e.g.
+    [{name: shop-api}, {name: shop-web, context: web, build_args: [API_URL=/api]}]
+    (also dockerfile and platforms; leave [] for the one image)
+  validator: >-
+    {% if images is string or images is mapping or images is not iterable %}
+    images must be a list
+    {% else %}
+    {% for image in images %}
+    {% if image is not mapping or image.name is not string or not image.name | regex_search('\\A[a-z0-9]+(-[a-z0-9]+)*\\Z') %}
+    images: each needs a name of lowercase letters and digits separated by single hyphens
+    {% else %}
+    {% for key in image if key not in ['name', 'context', 'dockerfile', 'platforms', 'build_args'] %}
+    images: {{ image.name }} has an unknown key {{ key }}
+    {% endfor %}
+    {% for key in ['context', 'dockerfile'] if key in image and (image[key] is not string or not image[key] | regex_search('\\A(?!-)(?!(.*/)?\\.\\.(/|\\Z))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*\\Z')) %}
+    images: {{ image.name }} needs a {{ key }} path inside the project, relative to its root
+    {% endfor %}
+    {% if 'platforms' in image and image.platforms not in ['linux/amd64', 'linux/arm64', 'linux/amd64,linux/arm64'] %}
+    images: {{ image.name }} needs platforms to be linux/amd64, linux/arm64 or linux/amd64,linux/arm64
+    {% else %}
+    {% for platform in (image.platforms or image_platforms).split(',') if ('-' ~ platform.split('/')[1] ~ '=') not in docker_pools %}
+    images: {{ image.name }} for {{ platform }} needs a pool of its architecture in docker_pools
+    {% endfor %}
+    {% endif %}
+    {% if 'build_args' in image and (image.build_args is string or image.build_args is mapping or image.build_args is not iterable) %}
+    images: {{ image.name }} needs build_args to be a list of NAME=value
+    {% else %}
+    {% for build_arg in image.build_args or [] if build_arg is not string or '${{' in build_arg or not build_arg | regex_search("\\A[A-Za-z_][A-Za-z0-9_]*=[ -&(-~]*\\Z") %}
+    images: {{ image.name }} needs each build argument to be NAME=value in plain ASCII, without single quotes or a workflow expression
+    {% endfor %}
+    {% endif %}
+    {% endif %}
+    {% endfor %}
+    {% if images | map(attribute='name') | unique | list | length != images | length %}
+    images: two have the same name
+    {% endif %}
+    {% endif %}
+
 image_push_needs:
   type: str
   default: ""
