@@ -1372,10 +1372,13 @@ def test_several_images_build_from_their_own_inputs(copie, tmp_path, image, opti
 
 
 def test_an_image_s_dockerfile_is_in_its_context_by_default(copie):
-    images = [{"name": "api"}, {"name": "web", "context": "apps/web"}]
-    text = read(copie.copy(extra_answers={**SEVERAL_IMAGES, "images": images}), ".github/workflows/push-image.yml")
+    images = [{"name": "api"}, {"name": "esac", "context": "apps/web"}]
+    result = copie.copy(extra_answers={**SEVERAL_IMAGES, "images": images})
+    text = read(result, ".github/workflows/push-image.yml")
 
     assert "options=(--file Dockerfile)" in text and "options=(--file apps/web/Dockerfile)" in text
+    script = step(workflows(result)["push-image.yml"]["jobs"]["build"], "Build")["run"]
+    subprocess.run(["bash", "-n", "-c", script], check=True)
 
 
 FAKE_REGISTRY = """#!/usr/bin/env bash

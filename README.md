@@ -186,6 +186,9 @@ and platform, and one `push-image / merge`, which gives the images their commit 
 have passed. Require all of them where you deploy: a merge skipped after a failed build counts as passed.
 `deploy/doorstep-app.yaml` lists them, and names the images in doorstep's form for several.
 
+Pull requests don't build these images: `image.yml` only covers the template's own `Dockerfile`. Add a CI
+job that builds them and name it in `image_push_needs`, or a broken Dockerfile first fails on main.
+
 ## Development
 
 ### Starter code versus configuration

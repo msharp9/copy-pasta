@@ -138,7 +138,7 @@ jobs:
           case $IMAGE in
 {%     for image in images %}
 {%         set context = image.context or '.' %}
-            {{ image.name }})
+            ({{ image.name }})
               context={{ context }}
               options=(--file {{ image.dockerfile or (context ~ '/Dockerfile' if context != '.' else 'Dockerfile') }})
 {%         for build_arg in image.build_args or [] %}
