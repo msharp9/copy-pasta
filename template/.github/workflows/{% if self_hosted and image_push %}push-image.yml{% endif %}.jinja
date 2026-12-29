@@ -3,21 +3,30 @@
 {% set pool = runner_pools.split('=')[0] %}
 {% set twin = " || github.event_name == 'push' && '" ~ pool ~ "-main'" if (' ' ~ pool ~ '-main=') in ' ' ~ runner_pools else '' %}
 {% set chooser = "${{ !github.event.repository.private && 'ubuntu-24.04'" ~ twin ~ " || '" ~ pool ~ "' }}" %}
-{% set platforms = image_platforms.split(',') %}
+{% set builds = [] %}
 {% set build_pools = [] %}
-{% set sources = [] %}
-{% for platform in platforms %}
-{%     set _ = sources.append('"$ref-' ~ platform.split('/')[1] ~ '"') %}
-{%     for docker_pool in docker_pools.split() if ('-' ~ platform.split('/')[1] ~ '=') in docker_pool %}
-{%         if loop.first %}
-{%             set _ = build_pools.append(docker_pool.split('=')[0]) %}
-{%         endif %}
+{% for image in images or [{'name': image_name}] %}
+{%     for platform in (image.platforms or image_platforms).split(',') %}
+{%         set arch = platform.split('/')[1] %}
+{%         set _ = builds.append({'image': image.name, 'arch': arch}) %}
+{%         for docker_pool in docker_pools.split() if ('-' ~ arch ~ '=') in docker_pool %}
+{%             if loop.first %}
+{%                 set _ = build_pools.append(docker_pool.split('=')[0]) %}
+{%             endif %}
+{%         endfor %}
 {%     endfor %}
 {% endfor %}
 ---
+{% if images %}
+# Builds this project's images and pushes each to <registry>/<owner>/<image>:<commit SHA>. ci.yml calls it
+# on a push to main, once every other job has passed.
+#
+# - No image gets its commit tag until every image has been built and pushed for every platform.
+{% else %}
 # Builds the Dockerfile's image and pushes it to <registry>/<owner>/{{ image_name }}:<commit SHA>. ci.yml calls it
 # on a push to main, once every other job has passed.
 #
+{% endif %}
 # - Every push publishes, because a deploy tool that resolves <image>:<commit SHA> needs an image for
 #   each commit. A commit's tag never moves: a rerun keeps the image already there.
 # - The repository stores no registry credential. The registry (Artifact Keeper) exchanges GitHub's ID
@@ -42,7 +51,9 @@ defaults:
     shell: bash
 
 env:
+{% if not images %}
   IMAGE: "{{ image_name }}"
+{% endif %}
   REGISTRY: {{ "${{ vars.IMAGE_PUSH_REGISTRY }}" }}
   # Tailscale's checksums of tailscale_1.106.4_<arch>.tgz, the version below.
   TAILSCALE_SHA256_AMD64: b2ed0c7b6109669d690ceef57e9112a0fc24f45c5cafacdc2ae999a91d1050f1
@@ -94,15 +105,15 @@ jobs:
           merge=$(python3 -I scripts/pick_runner.py {{ docker_pools.split('=')[0] }})
           jq -rRn --arg merge "$merge" '[inputs] as $r
             | "builds=\([
-{% for platform in platforms %}
-                {arch: "{{ platform.split('/')[1] }}", runner: $r[{{ loop.index0 }}]}{{ ',' if not loop.last }}
+{% for build in builds %}
+                { {{- 'image: "' ~ build.image ~ '", ' if images }}arch: "{{ build.arch }}", runner: $r[{{ loop.index0 }}]}{{ ',' if not loop.last }}
 {% endfor %}
               ] | tojson)", "merge=\($merge)"' <<<"$builds" >> "$GITHUB_OUTPUT"
 
-  # One job per platform, each on a runner of that architecture, never emulated.
+  # One job per {{ 'image and ' if images }}platform, each on a runner of that architecture, never emulated.
   build:
     needs: plan
-    name: {{ image_name }} {{ "(linux/${{ matrix.build.arch }})" }}
+    name: {{ "${{ matrix.build.image }}" if images else image_name }} {{ "(linux/${{ matrix.build.arch }})" }}
     runs-on: {{ "${{ matrix.build.runner }}" }}
     timeout-minutes: 60
     strategy:
@@ -114,12 +125,32 @@ jobs:
       id-token: write # the tailnet join and the registry login
     env:
       ARCH: {{ "${{ matrix.build.arch }}" }}
+{% if images %}
+      IMAGE: {{ "${{ matrix.build.image }}" }}
+{% endif %}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Build
+{% if images %}
+        run: |
+          case $IMAGE in
+{%     for image in images %}
+{%         set context = image.context or '.' %}
+            ({{ image.name }})
+              context={{ context }}
+              options=(--file {{ image.dockerfile or (context ~ '/Dockerfile' if context != '.' else 'Dockerfile') }})
+{%         for build_arg in image.build_args or [] %}
+              options+=(--build-arg '{{ build_arg }}')
+{%         endfor %}
+              ;;
+{%     endfor %}
+          esac
+          docker build --platform "linux/$ARCH" --tag "$IMAGE:$GITHUB_SHA-$ARCH" "${options[@]}" "$context"
+{% else %}
         run: docker build --platform "linux/$ARCH" --tag "$IMAGE:$GITHUB_SHA-$ARCH" .
+{% endif %}
       - &join
         name: Join the tailnet
         uses: tailscale/github-action@d1b6cd204f8dceda5b3eaad7f1f767be390056cd # v4.2.0
@@ -149,7 +180,12 @@ jobs:
           docker tag "$IMAGE:$GITHUB_SHA-$ARCH" "$ref"
           docker push "$ref"
 
+{% if images %}
+  # Joins the platforms' tags into each image's commit tag, for a single platform too. One job for all
+  # images: it is skipped when any build fails, so then none of them gets the commit's tag.
+{% else %}
   # Joins the platforms' tags into the commit's tag, for a single platform too.
+{% endif %}
   merge:
     needs: [plan, build]
     runs-on: {{ "${{ needs.plan.outputs.merge }}" }}
@@ -160,6 +196,33 @@ jobs:
     steps:
       - *join
       - *login
+{% if images %}
+      - name: Merge the platforms into one tag per image
+        run: |
+          owner=$(tr '[:upper:]' '[:lower:]' <<<"$GITHUB_REPOSITORY_OWNER")
+          merge() {
+            local image=$1 arch error digest ref sources=()
+            ref=$REGISTRY/$owner/$image:$GITHUB_SHA
+            for arch in "${@:2}"; do sources+=("$ref-$arch"); done
+            # A rebuild has another digest, and a deployment may already run the first one. Only "not found"
+            # means there is no tag yet: any other error could move it.
+            if error=$(docker buildx imagetools inspect "$ref" 2>&1 >/dev/null); then
+              echo "$ref exists: keeping it"
+            elif [[ $error == *": not found"* ]]; then
+              docker buildx imagetools create -t "$ref" "${sources[@]}"
+            else
+              echo "::error::cannot tell whether $ref exists: $error"
+              exit 1
+            fi
+            digest=$(docker buildx imagetools inspect "$ref" --format '{{ "{{json .Manifest}}" }}' | jq -r .digest)
+            [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest for $ref"; exit 1; }
+            echo "Pin: $ref@$digest"
+            echo "- \`$ref@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+          }
+{%     for image in images %}
+          merge {{ image.name }} {{ builds | selectattr('image', 'eq', image.name) | map(attribute='arch') | join(' ') }}
+{%     endfor %}
+{% else %}
       - name: Merge the platforms into one tag
         run: |
           owner=$(tr '[:upper:]' '[:lower:]' <<<"$GITHUB_REPOSITORY_OWNER")
@@ -169,7 +232,7 @@ jobs:
           if error=$(docker buildx imagetools inspect "$ref" 2>&1 >/dev/null); then
             echo "$ref exists: keeping it"
           elif [[ $error == *": not found"* ]]; then
-            docker buildx imagetools create -t "$ref" {{ sources | join(' ') }}
+            docker buildx imagetools create -t "$ref" "$ref-{{ builds | map(attribute='arch') | join('" "$ref-') }}"
           else
             echo "::error::cannot tell whether $ref exists: $error"
             exit 1
@@ -178,3 +241,4 @@ jobs:
           [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest for $ref"; exit 1; }
           echo "Pin: $ref@$digest"
           echo "Image: \`$ref@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+{% endif %}

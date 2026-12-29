@@ -128,9 +128,21 @@ The pools and their sizes are template answers: change them with
 
 ### Image publishing
 
+{%         if images %}
+A push to main that passes every other CI job publishes these images as
+`<registry>/<owner>/<image>:<commit SHA>` (`.github/workflows/push-image.yml`):
+
+{%             for image in images %}
+- `{{ image.name }}`
+{%             endfor %}
+
+Every push publishes all of them, so that a deploy tool finds each image for any commit, and a commit's
+tag never moves. No image gets its commit tag until all of them have been built.
+{%         else %}
 A push to main that passes every other CI job publishes the image as
 `<registry>/<owner>/{{ image_name }}:<commit SHA>` (`.github/workflows/push-image.yml`). Every push
 publishes, so that a deploy tool finds an image for any commit, and a commit's tag never moves.
+{%         endif %}
 
 Set these repository variables first; none of them is a secret:
 
