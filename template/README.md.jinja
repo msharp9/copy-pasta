@@ -94,10 +94,75 @@ docker build -t {{ name }} .
 docker run --rm {{ name }}
 ```
 
+{%     if self_hosted and image_push %}
+CI builds the image when a PR changes it and publishes it from main ([Image publishing](#image-publishing)).
+{%     else %}
 CI builds the image when a PR changes it and publishes it to the GitHub Container Registry
 (`ghcr.io/<owner>/<repo>`) from main, skipping any build whose inputs are already published. Each
 run's summary prints the `image@sha256:...` pin to deploy. A new package is private; change that
 in its package settings if it should be public.
+{%     endif %}
+
+{% endif %}
+{% if self_hosted %}
+## Self-hosted platform
+
+### Runners
+
+In a private repository, CI runs on your own runners first and on GitHub's when they are full. Each
+workflow starts with a short job on your runners, `.github/workflows/runner.yml`, which runs
+`scripts/pick_runner.py`: a pool takes a job while this repository's queued and running jobs there are
+fewer than it runs at once, else GitHub's runner of the same architecture does. The choice covers all
+the jobs that wait for it.
+
+- **Your runners are off:** every job waits, because the choice is made there.
+- **GitHub's included minutes are used up:** `.github/workflows/reruns.yml` runs the workflow again on
+  your runners, and fails on purpose. That failure keeps every job there until the month turns.
+- **A runner stops under a job:** the same workflow retries the failed jobs, up to twice.
+- **The repository is public:** the workflows ask only for GitHub's runners. Don't register your runners
+  for it all the same: a fork's pull request can change the workflows and ask for them.
+
+The pools and their sizes are template answers: change them with
+`uvx copier update --data 'runner_pools=...'`.
+{%     if image_push %}
+
+### Image publishing
+
+{%         if images %}
+A push to main that passes every other CI job publishes these images as
+`<registry>/<owner>/<image>:<commit SHA>` (`.github/workflows/push-image.yml`):
+
+{%             for image in images %}
+- `{{ image.name }}`
+{%             endfor %}
+
+Every push publishes all of them, so that a deploy tool finds each image for any commit, and a commit's
+tag never moves. No image gets its commit tag until all of them have been built.
+{%         else %}
+A push to main that passes every other CI job publishes the image as
+`<registry>/<owner>/{{ image_name }}:<commit SHA>` (`.github/workflows/push-image.yml`). Every push
+publishes, so that a deploy tool finds an image for any commit, and a commit's tag never moves.
+{%         endif %}
+
+Set these repository variables first; none of them is a secret:
+
+| Variable | Value |
+| --- | --- |
+| `IMAGE_PUSH_REGISTRY` | the registry's host name |
+| `TS_IMAGE_PUSH_CLIENT_ID` | client ID of the Tailscale federated identity the job joins the tailnet with |
+| `TS_IMAGE_PUSH_AUDIENCE` | that identity's audience |
+| `TS_IMAGE_PUSH_TAG` | the tailnet tag the job gets, such as `tag:ci` |
+
+The repository stores no registry credential: the registry (Artifact Keeper) and Tailscale each check
+GitHub's ID token for the run. Both must trust pushes to main of this repository or its owner, the
+registry with the audience `https://<registry>`. So whoever can push to main can publish images.
+
+### Deploying with doorstep
+
+`deploy/doorstep-app.yaml` holds one `apps` entry for doorstep, a deployment engine for Argo CD that
+pins each green commit's image digest in a GitOps repository. Replace the names in capitals and paste
+the entry into that repository's doorstep configuration. Nothing in this repository reads the file.
+{%     endif %}
 
 {% endif %}
 ## Contributing

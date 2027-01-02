@@ -1,3 +1,15 @@
+{# j2lint: disable=jinja-variable-lower-case #}
+{% macro on(chooser) %}
+{%     if self_hosted %}
+    needs: {{ chooser }}
+    runs-on: {{ "${{ needs." ~ chooser ~ ".outputs.label }}" }}
+    timeout-minutes: 30
+{%     else %}
+    runs-on: ubuntu-latest
+{%     endif %}
+{% endmacro %}
+{% set on_runner = on('runner') | trim('\n') %}
+{% set on_docker_runner = on('docker_runner') | trim('\n') %}
 ---
 name: CI
 
@@ -10,9 +22,47 @@ name: CI
 permissions:
   contents: read
 
+{% if self_hosted %}
+concurrency:
+  group: {{ "ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}" }}
+  cancel-in-progress: {{ "${{ github.event_name == 'pull_request' }}" }}
+
+{% endif %}
 jobs:
+{% if self_hosted %}
+  runner:
+    uses: ./.github/workflows/runner.yml # zizmor: ignore[self-repository]
+    with:
+      pool: {{ runner_pools.split('=')[0] }}
+    permissions:
+      contents: read
+      actions: read
+
+  docker_runner:
+    uses: ./.github/workflows/runner.yml # zizmor: ignore[self-repository]
+    with:
+      pool: {{ docker_pools.split('=')[0] }}
+    permissions:
+      contents: read
+      actions: read
+
+{%     if image_push %}
+  push-image:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [prek, {{ 'pytest, ' if project_type == 'python' }}secrets
+      {{- ', go-test, go-lint' if project_type == 'go' }}
+      {{- ', frontend-check, frontend-test, frontend-e2e' if frontend != 'none' }}
+      {{- ', ' ~ image_push_needs.split() | join(', ') if image_push_needs }}]
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/push-image.yml # zizmor: ignore[self-repository]
+
+{%     endif %}
+{% endif %}
   prek:
-    runs-on: ubuntu-latest
+{{ on_runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +74,7 @@ jobs:
           SKIP: pytest
 
   pytest:
-    runs-on: ubuntu-latest
+{{ on_runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,7 +90,7 @@ jobs:
 {% endif %}
 
   secrets:
-    runs-on: ubuntu-latest
+{{ on_docker_runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,7 +104,7 @@ jobs:
 {% if project_type == 'go' %}
 
   go-test:
-    runs-on: ubuntu-latest
+{{ on_runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,7 +118,7 @@ jobs:
           go tool cover -func=coverage.out | awk '/^total:/ { found = 1; sub("%", "", $3); print "coverage " $3 "%"; if ($3 + 0 < 95) { print "below 95%"; exit 1 } } END { if (!found) { print "no coverage total"; exit 1 } }'
 
   go-lint:
-    runs-on: ubuntu-latest
+{{ on_runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,7 +134,7 @@ jobs:
 {% if frontend != 'none' %}
 
   frontend-check:
-    runs-on: ubuntu-latest
+{{ on_runner }}
     defaults:
       run:
         working-directory: frontend
@@ -107,7 +157,7 @@ jobs:
         run: npm run format:check
 
   frontend-test:
-    runs-on: ubuntu-latest
+{{ on_runner }}
     defaults:
       run:
         working-directory: frontend
@@ -126,7 +176,7 @@ jobs:
         run: npm test
 
   frontend-e2e:
-    runs-on: ubuntu-latest
+{{ on_docker_runner }}
     defaults:
       run:
         working-directory: frontend
